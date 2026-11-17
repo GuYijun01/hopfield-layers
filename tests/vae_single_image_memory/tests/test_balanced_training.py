@@ -9,14 +9,14 @@ import torch
 from torch.nn import functional as F
 from torch.utils.data import TensorDataset
 
-from examples.vae_parameter_memory.hopfield import make_retriever, retriever_from_checkpoint, retrieve_parameters
-from examples.vae_parameter_memory.vae import VAE
-from examples.vae_single_image_memory.balanced_cues import (
+from tests.vae_parameter_memory.hopfield import make_retriever, retriever_from_checkpoint, retrieve_parameters
+from tests.vae_parameter_memory.vae import VAE
+from tests.vae_single_image_memory.balanced_cues import (
     PROFILE, SAMPLING, affine_transforms, augment_image, augmentation_config,
     fit_image_cue, update_indices,
 )
-from examples.vae_single_image_memory.evaluate import predict_image
-from examples.vae_single_image_memory.train_balanced import (
+from tests.vae_single_image_memory.evaluate import predict_image
+from tests.vae_single_image_memory.train_balanced import (
     CompactObjective, learning_rate_schedule, run, set_learning_rate,
 )
 
@@ -139,8 +139,8 @@ class BalancedTrainingTests(unittest.TestCase):
                              backup_prefix=str(Path(directory)/"backup"), images_per_digit=3,
                              validation_per_digit=1, hopfield_steps=2, hopfield_lr=None,
                              log_every=1, threads=1, device="cpu")
-            with patch("examples.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
-                 patch("examples.vae_single_image_memory.train_balanced.cache_features", side_effect=fake_features):
+            with patch("tests.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
+                 patch("tests.vae_single_image_memory.train_balanced.cache_features", side_effect=fake_features):
                 report = run(args)
             trained = torch.load(args.output_prefix + "_checkpoint.pt", weights_only=True)
             cache = torch.load(args.output_prefix + "_cue_cache.pt", weights_only=True)
@@ -153,8 +153,8 @@ class BalancedTrainingTests(unittest.TestCase):
             for row in cache["digits"]:
                 self.assertFalse(torch.isin(row["train"]["sources"], row["validation"]["sources"]).any())
             self.assertFalse(any(path.is_dir() for path in Path(directory).iterdir()))
-            with patch("examples.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
-                 patch("examples.vae_single_image_memory.train_balanced.cache_features") as regenerate:
+            with patch("tests.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
+                 patch("tests.vae_single_image_memory.train_balanced.cache_features") as regenerate:
                 repeated = run(args)
             regenerate.assert_not_called()
             self.assertEqual(report["stages"][-1]["history"], repeated["stages"][-1]["history"])
@@ -165,8 +165,8 @@ class BalancedTrainingTests(unittest.TestCase):
             args.backup_prefix += "_scheduled"
             args.hopfield_steps, args.log_every = 6, 5
             args.lr_drop_after, args.hopfield_lr_final = 3, 0.0003
-            with patch("examples.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
-                 patch("examples.vae_single_image_memory.train_balanced.cache_features") as regenerate:
+            with patch("tests.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
+                 patch("tests.vae_single_image_memory.train_balanced.cache_features") as regenerate:
                 scheduled = run(args)
             regenerate.assert_not_called()
             self.assertEqual(Path(args.cue_cache).read_bytes(), original_cache_bytes)
@@ -179,8 +179,8 @@ class BalancedTrainingTests(unittest.TestCase):
             args.projection_mode = "separate"
             args.output_prefix += "_qk"
             args.backup_prefix += "_qk"
-            with patch("examples.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
-                 patch("examples.vae_single_image_memory.train_balanced.cache_features") as regenerate:
+            with patch("tests.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
+                 patch("tests.vae_single_image_memory.train_balanced.cache_features") as regenerate:
                 separated = run(args)
             regenerate.assert_not_called()
             trained = torch.load(args.output_prefix + "_checkpoint.pt", weights_only=True)

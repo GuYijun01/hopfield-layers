@@ -5,8 +5,8 @@ import torch
 from torch.nn import functional as F
 
 from hflayers.block_values import InvertibleBlockDiagonal
-from examples.vae_parameter_memory.hopfield import make_retriever, retriever_from_checkpoint, retrieve_parameters
-from examples.vae_single_image_memory.train_balanced import CompactObjective
+from tests.vae_parameter_memory.hopfield import make_retriever, retriever_from_checkpoint, retrieve_parameters
+from tests.vae_single_image_memory.train_balanced import CompactObjective
 
 
 class BlockValueTests(unittest.TestCase):

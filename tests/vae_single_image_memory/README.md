@@ -32,8 +32,8 @@ this deliberate distribution change needs measurement, and no accuracy is claime
 From the repository root, with a GPU runtime selected:
 
 ```python
-!python -m examples.vae_single_image_memory.train --device cuda
-!python -m examples.vae_single_image_memory.evaluate --device cuda --test-limit 100
+!python -m tests.vae_single_image_memory.train --device cuda
+!python -m tests.vae_single_image_memory.evaluate --device cuda --test-limit 100
 ```
 
 Omit `--test-limit 100` to evaluate all 10,000 test images (50,000 VAE updates).
@@ -48,7 +48,7 @@ Optional `--save-cues` streams a separate cue/full-parameter file per image;
 this costs about 12 GB for the complete test set, so it is off by default.
 
 ```bash
-python -m unittest discover -s examples/vae_single_image_memory/tests -v
+python -m unittest discover -s tests/vae_single_image_memory/tests -v
 ```
 
 ## Accuracy plots
@@ -57,7 +57,7 @@ See [results/README.md](results/README.md) for saving Colab evaluation results
 and plotting a confusion matrix and per-digit accuracy. From the repository root:
 
 ```bash
-python examples/vae_single_image_memory/results/plot_accuracy.py work/vae_single_image_memory/evaluation.json
+python tests/vae_single_image_memory/results/plot_accuracy.py work/vae_single_image_memory/evaluation.json
 ```
 
 To diagnose the original Hopfield projection with training/validation loss
@@ -92,7 +92,7 @@ In Colab, first mount Drive and pull the branch, then run from the repository ro
 SOURCE = "/content/hopfield-layers/work/vae_single_image_memory/checkpoint.pt"
 OUTPUT = "/content/drive/MyDrive/NEURO/hopfield_experiment2/augmented_cues"
 
-!python -m examples.vae_single_image_memory.train_augmented --source "{SOURCE}" --output-dir "{OUTPUT}" --device cuda --augmentation legacy
+!python -m tests.vae_single_image_memory.train_augmented --source "{SOURCE}" --output-dir "{OUTPUT}" --device cuda --augmentation legacy
 ```
 
 The source checkpoint is preserved. Outputs include `checkpoint.pt`,
@@ -102,7 +102,7 @@ augmented training/validation cue sets before refitting. Curves are recorded
 during this actual new run:
 
 ```python
-!python examples/vae_single_image_memory/results/plot_hopfield_training.py "{OUTPUT}/hopfield_training.json"
+!python tests/vae_single_image_memory/results/plot_hopfield_training.py "{OUTPUT}/hopfield_training.json"
 
 from IPython.display import Image, display
 display(Image(filename=f"{OUTPUT}/hopfield_stage_10.png"))
@@ -113,8 +113,8 @@ the baseline (default seed 123) to use the same original images, order and laten
 sampling seeds. Only the saved Hopfield projection differs at inference:
 
 ```python
-!python -m examples.vae_single_image_memory.evaluate --checkpoint "{OUTPUT}/checkpoint.pt" --output-dir "{OUTPUT}/test_1000" --device cuda --test-limit 1000 --seed 123
-!python examples/vae_single_image_memory/results/plot_accuracy.py "{OUTPUT}/test_1000/evaluation.json"
+!python -m tests.vae_single_image_memory.evaluate --checkpoint "{OUTPUT}/checkpoint.pt" --output-dir "{OUTPUT}/test_1000" --device cuda --test-limit 1000 --seed 123
+!python tests/vae_single_image_memory/results/plot_accuracy.py "{OUTPUT}/test_1000/evaluation.json"
 display(Image(filename=f"{OUTPUT}/test_1000/evaluation_accuracy.png"))
 ```
 
@@ -151,14 +151,14 @@ as the source and a separate output directory (mount Drive first):
 SOURCE = "/content/hopfield-layers/work/vae_single_image_memory/checkpoint.pt"
 MILD = "/content/drive/MyDrive/NEURO/hopfield_experiment2/augmented_mild"
 
-!python -m examples.vae_single_image_memory.train_augmented --source "{SOURCE}" --output-dir "{MILD}" --device cuda --augmentation mild
-!python examples/vae_single_image_memory/results/plot_hopfield_training.py "{MILD}/hopfield_training.json"
+!python -m tests.vae_single_image_memory.train_augmented --source "{SOURCE}" --output-dir "{MILD}" --device cuda --augmentation mild
+!python tests/vae_single_image_memory/results/plot_hopfield_training.py "{MILD}/hopfield_training.json"
 
 from IPython.display import Image, display
 display(Image(filename=f"{MILD}/hopfield_stage_10.png"))
 
-!python -m examples.vae_single_image_memory.evaluate --checkpoint "{MILD}/checkpoint.pt" --output-dir "{MILD}/test_1000" --device cuda --test-limit 1000 --seed 123
-!python examples/vae_single_image_memory/results/plot_accuracy.py "{MILD}/test_1000/evaluation.json"
+!python -m tests.vae_single_image_memory.evaluate --checkpoint "{MILD}/checkpoint.pt" --output-dir "{MILD}/test_1000" --device cuda --test-limit 1000 --seed 123
+!python tests/vae_single_image_memory/results/plot_accuracy.py "{MILD}/test_1000/evaluation.json"
 display(Image(filename=f"{MILD}/test_1000/evaluation_accuracy.png"))
 ```
 
@@ -194,8 +194,8 @@ I/O errors. If necessary, copy the mild checkpoint back from Drive using
 CHECKPOINT = "/content/augmented_mild_run/checkpoint.pt"
 STABILITY = "/content/augmented_mild_seed_diagnostics"
 
-!python -m examples.vae_single_image_memory.diagnose_seeds --checkpoint "{CHECKPOINT}" --output-dir "{STABILITY}" --device cuda --runs 5
-!python examples/vae_single_image_memory/results/plot_seed_stability.py "{STABILITY}/seed_stability.json"
+!python -m tests.vae_single_image_memory.diagnose_seeds --checkpoint "{CHECKPOINT}" --output-dir "{STABILITY}" --device cuda --runs 5
+!python tests/vae_single_image_memory/results/plot_seed_stability.py "{STABILITY}/seed_stability.json"
 
 from IPython.display import Image, display
 display(Image(filename=f"{STABILITY}/seed_stability.png"))
@@ -273,7 +273,7 @@ experiment folders:
 PREFIX = "/content/balanced80"
 BACKUP = "/content/drive/MyDrive/NEURO/hopfield_experiment2/balanced80"
 
-!python -m examples.vae_single_image_memory.train_balanced --source "{CHECKPOINT}" --output-prefix "{PREFIX}" --backup-prefix "{BACKUP}" --device cuda
+!python -m tests.vae_single_image_memory.train_balanced --source "{CHECKPOINT}" --output-prefix "{PREFIX}" --backup-prefix "{BACKUP}" --device cuda
 ```
 
 The local files are `balanced80_cue_cache.pt`, `balanced80_checkpoint.pt` and
@@ -286,13 +286,13 @@ Hopfield optimization restarts from the same seeded initialization using the
 cache. Prefixes with incompatible existing caches are rejected.
 
 ```python
-!python examples/vae_single_image_memory/results/plot_hopfield_training.py "{PREFIX}_training.json" --output "{PREFIX}_training.png"
+!python tests/vae_single_image_memory/results/plot_hopfield_training.py "{PREFIX}_training.json" --output "{PREFIX}_training.png"
 
 from IPython.display import Image, display
 display(Image(filename=f"{PREFIX}_training.png"))
 
-!python -m examples.vae_single_image_memory.evaluate --checkpoint "{PREFIX}_checkpoint.pt" --output-prefix "{PREFIX}" --device cuda --test-limit 1000 --seed 123
-!python examples/vae_single_image_memory/results/plot_accuracy.py "{PREFIX}_evaluation.json" --output "{PREFIX}_accuracy.png"
+!python -m tests.vae_single_image_memory.evaluate --checkpoint "{PREFIX}_checkpoint.pt" --output-prefix "{PREFIX}" --device cuda --test-limit 1000 --seed 123
+!python tests/vae_single_image_memory/results/plot_accuracy.py "{PREFIX}_evaluation.json" --output "{PREFIX}_accuracy.png"
 display(Image(filename=f"{PREFIX}_accuracy.png"))
 ```
 
@@ -327,8 +327,8 @@ CACHE = "/content/balanced80_cue_cache.pt"
 SCHEDULED = "/content/balanced80_600"
 BACKUP = "/content/drive/MyDrive/NEURO/hopfield_experiment2/balanced80_600"
 
-!python -m examples.vae_single_image_memory.train_balanced --source "{SOURCE}" --cue-cache "{CACHE}" --output-prefix "{SCHEDULED}" --backup-prefix "{BACKUP}" --device cuda --hopfield-steps 600 --hopfield-lr 0.001 --lr-drop-after 300 --hopfield-lr-final 0.0003
-!python examples/vae_single_image_memory/results/plot_hopfield_training.py "{SCHEDULED}_training.json" --output "{SCHEDULED}_training.png"
+!python -m tests.vae_single_image_memory.train_balanced --source "{SOURCE}" --cue-cache "{CACHE}" --output-prefix "{SCHEDULED}" --backup-prefix "{BACKUP}" --device cuda --hopfield-steps 600 --hopfield-lr 0.001 --lr-drop-after 300 --hopfield-lr-final 0.0003
+!python tests/vae_single_image_memory/results/plot_hopfield_training.py "{SCHEDULED}_training.json" --output "{SCHEDULED}_training.png"
 
 from IPython.display import Image, display
 display(Image(filename=f"{SCHEDULED}_training.png"))
@@ -369,13 +369,13 @@ CACHE = "/content/balanced80_cue_cache.pt"
 SEPARATE = "/content/balanced80_qk"
 BACKUP = "/content/drive/MyDrive/NEURO/hopfield_experiment2/balanced80_qk"
 
-!python -m examples.vae_single_image_memory.train_balanced --source "{SOURCE}" --cue-cache "{CACHE}" --output-prefix "{SEPARATE}" --backup-prefix "{BACKUP}" --projection-mode separate --device cuda --hopfield-steps 600 --hopfield-lr 0.001 --lr-drop-after 300 --hopfield-lr-final 0.0003
-!python examples/vae_single_image_memory/results/plot_hopfield_training.py "{SEPARATE}_training.json" --output "{SEPARATE}_training.png"
+!python -m tests.vae_single_image_memory.train_balanced --source "{SOURCE}" --cue-cache "{CACHE}" --output-prefix "{SEPARATE}" --backup-prefix "{BACKUP}" --projection-mode separate --device cuda --hopfield-steps 600 --hopfield-lr 0.001 --lr-drop-after 300 --hopfield-lr-final 0.0003
+!python tests/vae_single_image_memory/results/plot_hopfield_training.py "{SEPARATE}_training.json" --output "{SEPARATE}_training.png"
 
 from IPython.display import Image, display
 display(Image(filename=f"{SEPARATE}_training.png"))
 
-!python -m examples.vae_single_image_memory.evaluate --checkpoint "{SEPARATE}_checkpoint.pt" --output-prefix "{SEPARATE}" --device cuda --test-limit 1000 --seed 123
+!python -m tests.vae_single_image_memory.evaluate --checkpoint "{SEPARATE}_checkpoint.pt" --output-prefix "{SEPARATE}" --device cuda --test-limit 1000 --seed 123
 ```
 
 Restore the two input files from Drive if local storage was reset. Separate
@@ -432,8 +432,8 @@ CACHE = "/content/balanced80_qk_cue_cache.pt"
 MULTI = "/content/balanced80_qk_seeds3"
 BACKUP = "/content/drive/MyDrive/NEURO/hopfield_experiment2/balanced80_qk_seeds3"
 
-!python -m examples.vae_single_image_memory.train_balanced --source "{SOURCE}" --cue-cache "{CACHE}" --output-prefix "{MULTI}" --backup-prefix "{BACKUP}" --seed-variants 3 --device cuda
-!python examples/vae_single_image_memory/results/plot_hopfield_training.py "{MULTI}_training.json" --output "{MULTI}_training.png"
+!python -m tests.vae_single_image_memory.train_balanced --source "{SOURCE}" --cue-cache "{CACHE}" --output-prefix "{MULTI}" --backup-prefix "{BACKUP}" --seed-variants 3 --device cuda
+!python tests/vae_single_image_memory/results/plot_hopfield_training.py "{MULTI}_training.json" --output "{MULTI}_training.png"
 
 from IPython.display import Image, display
 display(Image(filename=f"{MULTI}_training.png"))
@@ -466,7 +466,7 @@ All necessary baseline scores are already in the training report, so this
 summary requires neither new cue generation nor another model run:
 
 ```python
-!python examples/vae_single_image_memory/results/compare_seed_training.py "{MULTI}_training.json"
+!python tests/vae_single_image_memory/results/compare_seed_training.py "{MULTI}_training.json"
 display(Image(filename=f"{MULTI}_seed_comparison.png"))
 ```
 
@@ -522,7 +522,7 @@ SEEDS = "/content/balanced80_qk_seeds3_seed_cache.pt"
 WV = "/content/balanced80_blockwv"
 BACKUP = "/content/drive/MyDrive/NEURO/hopfield_experiment2/balanced80_blockwv"
 
-!python -m examples.vae_single_image_memory.block_value_control --source "{SOURCE}" --cue-cache "{CACHE}" --seed-cache "{SEEDS}" --output-prefix "{WV}" --backup-prefix "{BACKUP}" --value-block-size 16 --device cuda
+!python -m tests.vae_single_image_memory.block_value_control --source "{SOURCE}" --cue-cache "{CACHE}" --seed-cache "{SEEDS}" --output-prefix "{WV}" --backup-prefix "{BACKUP}" --value-block-size 16 --device cuda
 ```
 
 The printed association/prediction comparisons should match the source, and

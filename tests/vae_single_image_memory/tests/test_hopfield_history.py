@@ -3,7 +3,7 @@ import unittest
 
 import torch
 
-from examples.vae_parameter_memory.hopfield import (
+from tests.vae_parameter_memory.hopfield import (
     make_retriever, retriever_metrics, train_retriever,
 )
 

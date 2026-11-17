@@ -1,6 +1,6 @@
 """VAE2 starts from the same parameters and fresh Adam state for every cue."""
 import torch
-from examples.vae_parameter_memory.vae import VAE, initial_vector, parameter_vector, vae_loss
+from tests.vae_parameter_memory.vae import VAE, initial_vector, parameter_vector, vae_loss
 
 
 def fit_block(initial_state, image_batches, lr, device, seed):

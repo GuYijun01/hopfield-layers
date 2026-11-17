@@ -5,11 +5,11 @@ from unittest.mock import patch
 import torch
 from torch.utils.data import TensorDataset
 
-from examples.vae_parameter_memory.cues import fit_block, generate_block_cues
-from examples.vae_parameter_memory.evaluate import predict_block
-from examples.vae_parameter_memory.hopfield import make_retriever, retrieve_parameters, train_retriever
-from examples.vae_parameter_memory.training import train_vae0
-from examples.vae_parameter_memory.vae import VAE, initial_vector, parameter_vector, restore_vector, vae_loss
+from tests.vae_parameter_memory.cues import fit_block, generate_block_cues
+from tests.vae_parameter_memory.evaluate import predict_block
+from tests.vae_parameter_memory.hopfield import make_retriever, retrieve_parameters, train_retriever
+from tests.vae_parameter_memory.training import train_vae0
+from tests.vae_parameter_memory.vae import VAE, initial_vector, parameter_vector, restore_vector, vae_loss
 
 
 class VAEMemoryTests(unittest.TestCase):
@@ -64,7 +64,7 @@ class VAEMemoryTests(unittest.TestCase):
         def validation(model, *args):
             snapshots.append(parameter_vector(model))
             return float(len(snapshots))  # Epoch one deliberately best.
-        with patch("examples.vae_parameter_memory.training.validation_loss", side_effect=validation):
+        with patch("tests.vae_parameter_memory.training.validation_loss", side_effect=validation):
             memory, cue, info = train_vae0(self.initial, batches, batches, 2, 1e-3, "cpu", seed=2)
         expected_cue = fit_block(self.initial, (x for x, _ in batches[:50]), 1e-3, "cpu", 2)
         torch.testing.assert_close(cue, expected_cue)
@@ -90,7 +90,7 @@ class VAEMemoryTests(unittest.TestCase):
         hopfield = make_retriever(150139, 128, 16)
         images = [torch.rand(2, 784) for _ in range(50)]
         delta = memories[7] - initial
-        with patch("examples.vae_parameter_memory.evaluate.fit_block", return_value=delta) as cue:
+        with patch("tests.vae_parameter_memory.evaluate.fit_block", return_value=delta) as cue:
             result, returned_cue, retrieved = predict_block(images, checkpoint, hopfield, "cpu", 3)
         self.assertEqual(result["predicted_digit"], 7)
         torch.testing.assert_close(returned_cue, delta)

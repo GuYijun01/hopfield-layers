@@ -9,11 +9,11 @@ import torch
 from .augmented_cues import generate_augmented_cues
 from .augment import augmentation_config
 from .evaluate import validate_checkpoint
-from examples.vae_parameter_memory.data import digit_split, load_mnist
-from examples.vae_parameter_memory.hopfield import (
+from tests.vae_parameter_memory.data import digit_split, load_mnist
+from tests.vae_parameter_memory.hopfield import (
     make_retriever, retriever_metrics, train_retriever,
 )
-from examples.vae_parameter_memory.vae import VAE, initial_vector
+from tests.vae_parameter_memory.vae import VAE, initial_vector
 
 
 def run(args):

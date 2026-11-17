@@ -5,8 +5,8 @@ from pathlib import Path
 
 import torch
 
-from examples.vae_parameter_memory.hopfield import make_retriever, retriever_from_checkpoint
-from examples.vae_single_image_memory.block_value_control import run
+from tests.vae_parameter_memory.hopfield import make_retriever, retriever_from_checkpoint
+from tests.vae_single_image_memory.block_value_control import run
 
 
 class BlockControlTests(unittest.TestCase):

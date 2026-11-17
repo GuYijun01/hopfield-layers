@@ -17,11 +17,11 @@ from torch.nn import functional as F
 from .balanced_cues import PROFILE, SAMPLING, augmentation_config
 from .evaluate import validate_checkpoint
 from .seed_variants import SEED_STRIDE, assemble_cue_banks, features_for_sources, prepare_seed_variants
-from examples.vae_parameter_memory.data import digit_split, load_mnist
-from examples.vae_parameter_memory.hopfield import (
+from tests.vae_parameter_memory.data import digit_split, load_mnist
+from tests.vae_parameter_memory.hopfield import (
     checkpoint_projection_mode, checkpoint_value_config, make_retriever, retriever_from_checkpoint,
 )
-from examples.vae_parameter_memory.vae import VAE, initial_vector
+from tests.vae_parameter_memory.vae import VAE, initial_vector
 
 
 def output_file(prefix, suffix):

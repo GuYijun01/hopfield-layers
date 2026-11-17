@@ -8,11 +8,11 @@ from unittest.mock import patch
 import torch
 from torch.utils.data import TensorDataset
 
-from examples.vae_parameter_memory.hopfield import make_retriever
-from examples.vae_single_image_memory.seed_variants import (
+from tests.vae_parameter_memory.hopfield import make_retriever
+from tests.vae_single_image_memory.seed_variants import (
     SEED_STRIDE, assemble_cue_banks, prepare_seed_variants,
 )
-from examples.vae_single_image_memory.train_balanced import run
+from tests.vae_single_image_memory.train_balanced import run
 
 
 class SeedVariantTests(unittest.TestCase):
@@ -35,7 +35,7 @@ class SeedVariantTests(unittest.TestCase):
             saved.append(copy.deepcopy(value))
             raise RuntimeError("simulated interruption after a completed role")
 
-        with patch("examples.vae_single_image_memory.seed_variants.features_for_sources", side_effect=generate):
+        with patch("tests.vae_single_image_memory.seed_variants.features_for_sources", side_effect=generate):
             with self.assertRaisesRegex(RuntimeError, "simulated interruption"):
                 prepare_seed_variants(base, None, {}, None, torch.arange(3), 0.001, "cpu", 3, interrupt)
             expanded = prepare_seed_variants(base, saved[-1], {}, None, torch.arange(3), 0.001, "cpu", 3,
@@ -51,7 +51,7 @@ class SeedVariantTests(unittest.TestCase):
         self.assertFalse(torch.isin(banks["heldout_seed"]["seeds"], banks["train"]["seeds"]).any())
         torch.testing.assert_close(banks["validation"]["features"], base["digits"][0]["validation"]["features"])
         torch.testing.assert_close(banks["train"]["features"][:2], base["digits"][0]["train"]["features"])
-        with patch("examples.vae_single_image_memory.seed_variants.features_for_sources") as regenerate:
+        with patch("tests.vae_single_image_memory.seed_variants.features_for_sources") as regenerate:
             prepare_seed_variants(base, expanded, {}, None, torch.arange(3), 0.001, "cpu", 3, lambda value: None)
         regenerate.assert_not_called()
         with self.assertRaises(ValueError):
@@ -87,9 +87,9 @@ class SeedVariantTests(unittest.TestCase):
                              images_per_digit=3, validation_per_digit=1, hopfield_steps=None,
                              hopfield_lr=None, projection_mode=None, seed_variants=3,
                              lr_drop_after=None, hopfield_lr_final=None, log_every=5, threads=1, device="cpu")
-            with patch("examples.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
-                 patch("examples.vae_single_image_memory.train_balanced.cache_features", side_effect=base_features), \
-                 patch("examples.vae_single_image_memory.seed_variants.features_for_sources", side_effect=extra_features):
+            with patch("tests.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
+                 patch("tests.vae_single_image_memory.train_balanced.cache_features", side_effect=base_features), \
+                 patch("tests.vae_single_image_memory.seed_variants.features_for_sources", side_effect=extra_features):
                 report = run(args)
             trained = torch.load(prefix + "_checkpoint.pt", weights_only=True)
             base = torch.load(prefix + "_cue_cache.pt", weights_only=True)
@@ -113,9 +113,9 @@ class SeedVariantTests(unittest.TestCase):
             for row in seed_cache["digits"]:
                 row["roles"]["heldout_seed"]["features"].mul_(-1000)
             torch.save(seed_cache, prefix + "_seed_cache.pt")
-            with patch("examples.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
-                 patch("examples.vae_single_image_memory.train_balanced.cache_features") as regenerate_base, \
-                 patch("examples.vae_single_image_memory.seed_variants.features_for_sources") as regenerate_extra:
+            with patch("tests.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
+                 patch("tests.vae_single_image_memory.train_balanced.cache_features") as regenerate_base, \
+                 patch("tests.vae_single_image_memory.seed_variants.features_for_sources") as regenerate_extra:
                 repeated = run(args)
             regenerate_base.assert_not_called()
             regenerate_extra.assert_not_called()

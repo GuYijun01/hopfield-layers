@@ -102,10 +102,10 @@ predictions. No test cue, test label, or query metric trains/selects Hopfield.
 From the repository root:
 
 ```bash
-python -m pip install -r examples/vae_parameter_memory/requirements.txt
-python -m unittest discover -s examples/vae_parameter_memory/tests -v
-python -m examples.vae_parameter_memory.train
-python -m examples.vae_parameter_memory.evaluate
+python -m pip install -r tests/vae_parameter_memory/requirements.txt
+python -m unittest discover -s tests/vae_parameter_memory/tests -v
+python -m tests.vae_parameter_memory.train
+python -m tests.vae_parameter_memory.evaluate
 ```
 
 Outputs default to `work/vae_parameter_memory_delta/`. Checkpoints carry
@@ -115,9 +115,9 @@ checkpoints rather than silently mixing representations.
 To reuse an existing VAE bank and cached training blocks from the earlier run:
 
 ```bash
-python -m examples.vae_parameter_memory.refit \
+python -m tests.vae_parameter_memory.refit \
   --source work/vae_parameter_memory/checkpoint.pt
-python -m examples.vae_parameter_memory.evaluate
+python -m tests.vae_parameter_memory.evaluate
 ```
 
 Refitting subtracts the initialization from cached raw training cues, starts a

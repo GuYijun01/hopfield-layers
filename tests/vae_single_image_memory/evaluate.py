@@ -5,12 +5,12 @@ from pathlib import Path
 import torch
 from .augment import augment_image, augmentation_config
 from .cues import fit_block
-from examples.vae_parameter_memory.data import load_mnist
-from examples.vae_parameter_memory.hopfield import (
+from tests.vae_parameter_memory.data import load_mnist
+from tests.vae_parameter_memory.hopfield import (
     checkpoint_projection_mode, checkpoint_value_config, retriever_from_checkpoint, retrieve_parameters,
 )
-from examples.vae_parameter_memory.vae import initial_vector
-from examples.vae_parameter_memory.evaluate import reconstruction_bce
+from tests.vae_parameter_memory.vae import initial_vector
+from tests.vae_parameter_memory.evaluate import reconstruction_bce
 
 
 def validate_checkpoint(checkpoint):

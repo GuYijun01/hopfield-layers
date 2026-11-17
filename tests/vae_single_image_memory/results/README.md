@@ -21,11 +21,11 @@ from pathlib import Path
 import shutil
 
 source = Path("/content/drive/MyDrive/NEURO/hopfield_experiment2/test_1000/evaluation.json")
-destination = Path("examples/vae_single_image_memory/results/colab_1000_seed123")
+destination = Path("tests/vae_single_image_memory/results/colab_1000_seed123")
 destination.mkdir(parents=True, exist_ok=True)
 shutil.copy2(source, destination / "evaluation.json")
 
-!python examples/vae_single_image_memory/results/plot_accuracy.py "{destination}/evaluation.json"
+!python tests/vae_single_image_memory/results/plot_accuracy.py "{destination}/evaluation.json"
 
 from IPython.display import Image, display
 display(Image(filename=str(destination / "evaluation_accuracy.png")))
@@ -66,8 +66,8 @@ From Colab after pulling this branch:
 CHECKPOINT = "/content/hopfield-layers/work/vae_single_image_memory/checkpoint.pt"
 DIAGNOSTICS = "/content/drive/MyDrive/NEURO/hopfield_experiment2/hopfield_diagnostics"
 
-!python -m examples.vae_single_image_memory.diagnose_hopfield --device cuda --checkpoint "{CHECKPOINT}" --output-dir "{DIAGNOSTICS}"
-!python examples/vae_single_image_memory/results/plot_hopfield_training.py "{DIAGNOSTICS}/hopfield_training.json"
+!python -m tests.vae_single_image_memory.diagnose_hopfield --device cuda --checkpoint "{CHECKPOINT}" --output-dir "{DIAGNOSTICS}"
+!python tests/vae_single_image_memory/results/plot_hopfield_training.py "{DIAGNOSTICS}/hopfield_training.json"
 
 from IPython.display import Image, display
 display(Image(filename=f"{DIAGNOSTICS}/hopfield_stage_10.png"))

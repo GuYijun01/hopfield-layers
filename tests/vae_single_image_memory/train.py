@@ -6,10 +6,10 @@ from pathlib import Path
 import torch
 
 from .cues import generate_block_cues
-from examples.vae_parameter_memory.data import digit_split, load_mnist, make_loader
-from examples.vae_parameter_memory.hopfield import make_retriever, train_retriever
-from examples.vae_parameter_memory.training import train_vae0
-from examples.vae_parameter_memory.vae import VAE, initial_vector, parameter_vector
+from tests.vae_parameter_memory.data import digit_split, load_mnist, make_loader
+from tests.vae_parameter_memory.hopfield import make_retriever, train_retriever
+from tests.vae_parameter_memory.training import train_vae0
+from tests.vae_parameter_memory.vae import VAE, initial_vector, parameter_vector
 
 
 def run(args):

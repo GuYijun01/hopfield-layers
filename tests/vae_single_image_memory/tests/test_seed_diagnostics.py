@@ -4,12 +4,12 @@ import unittest
 import torch
 from torch.utils.data import TensorDataset
 
-from examples.vae_parameter_memory.hopfield import make_retriever, retriever_metrics
-from examples.vae_parameter_memory.vae import VAE
-from examples.vae_single_image_memory.diagnose_seeds import (
+from tests.vae_parameter_memory.hopfield import make_retriever, retriever_metrics
+from tests.vae_parameter_memory.vae import VAE
+from tests.vae_single_image_memory.diagnose_seeds import (
     original_cue_seeds, regenerate_cues, score_cues,
 )
-from examples.vae_single_image_memory.evaluate import predict_image
+from tests.vae_single_image_memory.evaluate import predict_image
 
 
 class SeedDiagnosticTests(unittest.TestCase):

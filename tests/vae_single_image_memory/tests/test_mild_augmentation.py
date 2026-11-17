@@ -5,8 +5,8 @@ from unittest.mock import patch
 import torch
 from torch.nn import functional as F
 
-from examples.vae_single_image_memory.augment import augment_image
-from examples.vae_single_image_memory.evaluate import validate_checkpoint
+from tests.vae_single_image_memory.augment import augment_image
+from tests.vae_single_image_memory.evaluate import validate_checkpoint
 
 
 class MildAugmentationTests(unittest.TestCase):

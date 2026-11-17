@@ -9,9 +9,9 @@ from torch.nn import functional as F
 from .augment import augment_image, augmentation_config
 from .cues import fit_block
 from .evaluate import validate_checkpoint
-from examples.vae_parameter_memory.data import digit_split, load_mnist
-from examples.vae_parameter_memory.hopfield import make_retriever, retrieve_parameters
-from examples.vae_parameter_memory.vae import initial_vector
+from tests.vae_parameter_memory.data import digit_split, load_mnist
+from tests.vae_parameter_memory.hopfield import make_retriever, retrieve_parameters
+from tests.vae_parameter_memory.vae import initial_vector
 
 
 def original_cue_seeds(checkpoint):

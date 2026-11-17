@@ -8,10 +8,10 @@ import torch
 from .evaluate import validate_checkpoint
 from .seed_variants import assemble_cue_banks
 from .train_balanced import CompactObjective, backup, output_file, save_torch
-from examples.vae_parameter_memory.hopfield import (
+from tests.vae_parameter_memory.hopfield import (
     checkpoint_projection_mode, make_retriever, retriever_from_checkpoint,
 )
-from examples.vae_parameter_memory.vae import initial_vector
+from tests.vae_parameter_memory.vae import initial_vector
 
 
 def attach_value_projection(checkpoint, block_size, device):

@@ -15,7 +15,7 @@ def plot_training(report_path, output_path=None, stage=10):
     matches = [s for s in report.get("stages", []) if s["digits_seen"] == stage]
     if not matches or not matches[0].get("history"):
         raise ValueError(f"No optimizer-step history for stage {stage}. "
-                         "Run examples.vae_single_image_memory.diagnose_hopfield first.")
+                         "Run tests.vae_single_image_memory.diagnose_hopfield first.")
     data = matches[0]
     history = data["history"]
     steps = [row["step"] for row in history]

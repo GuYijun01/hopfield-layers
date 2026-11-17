@@ -3,11 +3,11 @@ import unittest
 from unittest.mock import patch
 import torch
 from torch.utils.data import TensorDataset
-from examples.vae_single_image_memory.augment import augment_image
-from examples.vae_single_image_memory.cues import fit_block, generate_block_cues
-from examples.vae_single_image_memory.evaluate import predict_image
-from examples.vae_parameter_memory.vae import VAE, initial_vector
-from examples.vae_parameter_memory.hopfield import make_retriever
+from tests.vae_single_image_memory.augment import augment_image
+from tests.vae_single_image_memory.cues import fit_block, generate_block_cues
+from tests.vae_single_image_memory.evaluate import predict_image
+from tests.vae_parameter_memory.vae import VAE, initial_vector
+from tests.vae_parameter_memory.hopfield import make_retriever
 
 
 class SingleImageTests(unittest.TestCase):
@@ -60,7 +60,7 @@ class SingleImageTests(unittest.TestCase):
                       "config": {"batch_size": 16, "lr": 1e-3}, "initial_vae": self.initial,
                       "memories": memories, "digits": list(range(10))}
         hopfield = make_retriever(len(initial), 128, 16)
-        with patch("examples.vae_single_image_memory.evaluate.fit_block",
+        with patch("tests.vae_single_image_memory.evaluate.fit_block",
                    return_value=memories[3] - initial) as fit:
             result, _, retrieved = predict_image(torch.rand(784), checkpoint, hopfield, "cpu", 7)
         batches = list(fit.call_args.args[1])

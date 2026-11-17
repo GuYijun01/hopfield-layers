@@ -8,12 +8,12 @@ from unittest.mock import patch
 import torch
 from torch.utils.data import TensorDataset
 
-from examples.vae_parameter_memory.data import digit_split
-from examples.vae_parameter_memory.hopfield import make_retriever
-from examples.vae_parameter_memory.vae import VAE
-from examples.vae_single_image_memory.augmented_cues import generate_augmented_cues
-from examples.vae_single_image_memory.evaluate import predict_image
-from examples.vae_single_image_memory.train_augmented import run
+from tests.vae_parameter_memory.data import digit_split
+from tests.vae_parameter_memory.hopfield import make_retriever
+from tests.vae_parameter_memory.vae import VAE
+from tests.vae_single_image_memory.augmented_cues import generate_augmented_cues
+from tests.vae_single_image_memory.evaluate import predict_image
+from tests.vae_single_image_memory.train_augmented import run
 
 
 class AugmentedTrainingTests(unittest.TestCase):
@@ -85,8 +85,8 @@ class AugmentedTrainingTests(unittest.TestCase):
             original_bytes = source.read_bytes()
             args = Namespace(source=str(source), output_dir=str(output), device="cpu", threads=1,
                              cues_per_digit=0, validation_cues_per_digit=0, log_every=1, augmentation="mild")
-            with patch("examples.vae_single_image_memory.train_augmented.load_mnist", return_value=data), \
-                 patch("examples.vae_single_image_memory.train_augmented.generate_augmented_cues", side_effect=fake_cues):
+            with patch("tests.vae_single_image_memory.train_augmented.load_mnist", return_value=data), \
+                 patch("tests.vae_single_image_memory.train_augmented.generate_augmented_cues", side_effect=fake_cues):
                 report = run(args)
             trained = torch.load(output / "checkpoint.pt", weights_only=True)
             validation = torch.load(output / "validation_cues.pt", weights_only=True)
