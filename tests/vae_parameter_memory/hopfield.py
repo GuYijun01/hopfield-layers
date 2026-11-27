@@ -58,12 +58,12 @@ def train_retriever(hopfield, cues, targets, memories, steps, lr, initial, *,
             **({"history": history} if history_every else {})}
 
 
-def make_retriever(parameter_count, feature_size=2048, association_size=64, *, projection_mode="shared",
+def make_retriever(parameter_count, feature_size=2048, association_size=64, *, beta=20.0, projection_mode="shared",
                     value_projection="identity", value_block_size=16, value_seed=0):
     if projection_mode not in ("shared", "separate"):
         raise ValueError("projection_mode must be 'shared' or 'separate'")
     return ModernHopfield(parameter_count, association_size, feature_size,
-                          beta=20.0, update_steps_max=0,
+                          beta=beta, update_steps_max=0,
                           separate_projections=projection_mode == "separate",
                           value_projection=value_projection, value_block_size=value_block_size, value_seed=value_seed)
 
@@ -94,7 +94,7 @@ def retriever_from_checkpoint(checkpoint, device):
     config = checkpoint["config"]
     model = make_retriever(checkpoint["parameter_count"], config["feature_size"],
                            config["association_size"],
-                           projection_mode=checkpoint_projection_mode(checkpoint),
+                           beta=config.get("beta", 20.0), projection_mode=checkpoint_projection_mode(checkpoint),
                            **checkpoint_value_config(checkpoint)).to(device)
     model.load_state_dict(checkpoint["hopfield"])
     return model

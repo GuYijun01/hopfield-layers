@@ -109,6 +109,20 @@ class SeedVariantTests(unittest.TestCase):
                 self.assertTrue(all("heldout_seed" in row for row in stage["history"]))
             assembled = assemble_cue_banks(base, seed_cache)
             self.assertFalse(torch.isin(assembled["validation"]["sources"], assembled["train"]["sources"]).any())
+            # Start the second arm from the same seed and cached examples.
+            other = copy.copy(args)
+            other.beta = 40.0
+            other.output_prefix = prefix + "_beta40"
+            other.cue_cache = prefix + "_cue_cache.pt"
+            other.seed_cache = prefix + "_seed_cache.pt"
+            with patch("tests.vae_single_image_memory.train_balanced.load_mnist", return_value=data):
+                beta40_report = run(other)
+            second = torch.load(other.output_prefix + "_checkpoint.pt", weights_only=True)
+            torch.testing.assert_close(second["cue_features"], trained["cue_features"], atol=0, rtol=0)
+            self.assertEqual(beta40_report["frozen_original"], report["frozen_original"])
+            self.assertEqual(second["config"]["beta"], 40.0)
+            for name in ("query_encoder.weight", "key_encoder.weight"):
+                self.assertFalse(torch.equal(second["hopfield"][name], trained["hopfield"][name]))
             # Deliberately change only held-out feature values. Training must be identical.
             for row in seed_cache["digits"]:
                 row["roles"]["heldout_seed"]["features"].mul_(-1000)

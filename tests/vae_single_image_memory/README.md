@@ -482,6 +482,44 @@ robustness without improved new-handwriting generalization. Both gains would
 support an improvement on these two evaluated conditions. No cue-generation
 method, source image, or test-time update budget is changed by this summary.
 
+### Compare training at beta 20 and 40
+
+From the repository root in Colab, after mounting Drive and defining
+`CHECKPOINT`, `CACHE`, and `SEED_CACHE` for the completed three-seed baseline,
+run the cell below. Each arm initializes the separate query and key projections
+from the same seed, keeps the ten VAEs fixed, and uses the same cue caches and
+optimizer schedule. Each checkpoint stores its training beta for evaluation.
+For simultaneous training, use one Colab runtime per arm and set `betas` to
+`(20,)` in one and `(40,)` in the other.
+
+```python
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+betas = (20, 40)
+for beta in betas:
+    name = f"balanced80_qk_seeds3_beta{beta}"
+    prefix = Path("/content") / name
+    subprocess.run([
+        sys.executable, "-m", "tests.vae_single_image_memory.train_balanced",
+        "--source", str(CHECKPOINT), "--cue-cache", str(CACHE),
+        "--seed-cache", str(SEED_CACHE), "--seed-variants", "3",
+        "--projection-mode", "separate", "--value-projection", "identity",
+        "--beta", str(beta), "--device", "cuda",
+        "--output-prefix", str(prefix),
+        "--backup-prefix", str(Path(CHECKPOINT).parent / name),
+    ], check=True)
+    report = json.loads(Path(f"{prefix}_training.json").read_text())
+    final = report["stages"][-1]["history"][-1]
+    print(beta, {split: final[split] for split in ("validation", "heldout_seed")})
+```
+
+Compare final-stage cue accuracy and normalized parameter MSE on unseen
+validation images. The held-out-seed metrics measure generalization to new
+cue-generation randomness on the original training images.
+
 ### Reversible block-diagonal values
 
 `hflayers/block_values.py` adds an invertible Wv without constructing a dense

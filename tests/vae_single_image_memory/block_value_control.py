@@ -18,6 +18,7 @@ def attach_value_projection(checkpoint, block_size, device):
     config = checkpoint["config"]
     value_seed = config["seed"]
     model = make_retriever(checkpoint["parameter_count"], config["feature_size"], config["association_size"],
+                           beta=config.get("beta", 20.0),
                            projection_mode=checkpoint_projection_mode(checkpoint), value_projection="block_diagonal",
                            value_block_size=block_size, value_seed=value_seed).to(device)
     state = model.state_dict()

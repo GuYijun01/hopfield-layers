@@ -176,6 +176,7 @@ class BalancedTrainingTests(unittest.TestCase):
             trained = torch.load(args.output_prefix + "_checkpoint.pt", weights_only=True)
             self.assertEqual(trained["config"]["lr_drop_after"], 3)
             self.assertEqual(trained["lr_schedule"], scheduled["lr_schedule"])
+            args.beta = 40.0
             args.projection_mode = "separate"
             args.output_prefix += "_qk"
             args.backup_prefix += "_qk"
@@ -191,6 +192,8 @@ class BalancedTrainingTests(unittest.TestCase):
             self.assertIn("key_encoder.weight", trained["hopfield"])
             self.assertNotIn("encoder.weight", trained["hopfield"])
             loaded = retriever_from_checkpoint(trained, "cpu")
+            self.assertEqual(loaded.beta, 40.0)
+            self.assertEqual(separated["training_config"]["beta"], 40.0)
             self.assertTrue(loaded.separate_projections)
             self.assertFalse(torch.equal(loaded.query_encoder.weight, loaded.key_encoder.weight))
             torch.testing.assert_close(trained["memories"], source_checkpoint["memories"], atol=0, rtol=0)

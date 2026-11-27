@@ -8,6 +8,7 @@ import argparse
 import copy
 import hashlib
 import json
+import math
 from pathlib import Path
 import shutil
 
@@ -149,6 +150,12 @@ def run(args):
     if source_checkpoint["digits"] != list(range(10)):
         raise ValueError("Requires all ten expert memories")
     config = dict(source_checkpoint["config"])
+    beta = getattr(args, "beta", None)
+    if beta is None:
+        beta = config.get("beta", 20.0)
+    if not math.isfinite(beta) or beta <= 0:
+        raise ValueError("beta must be finite and positive")
+    config["beta"] = beta
     seed = config["seed"]
     seed_variants = getattr(args, "seed_variants", 1)
     multi_seed = seed_variants > 1
@@ -170,7 +177,7 @@ def run(args):
     torch.manual_seed(seed)
     VAE()  # Preserve the original projection initialization sequence.
     hopfield = make_retriever(source_checkpoint["parameter_count"], config["feature_size"],
-                              config["association_size"], projection_mode=projection_mode,
+                              config["association_size"], beta=beta, projection_mode=projection_mode,
                               value_projection=value_mode, value_block_size=value_size, value_seed=value_seed).to(args.device)
     print(f"Projection mode: {projection_mode}; trainable weights: "
           f"{sum(p.numel() for p in hopfield.parameters())}", flush=True)
@@ -263,7 +270,7 @@ def run(args):
               "value_projection": value_mode, "value_block_size": value_size, "value_seed": value_seed,
               "trainable_parameters": sum(p.numel() for p in hopfield.parameters()),
               "augmentation_profile": PROFILE, "augmentation_config": augmentation_config(),
-              "plot_title": f"Balanced 80-view cues, per-update shuffle ({projection_mode} projections)",
+              "plot_title": f"Balanced 80-view cues, per-update shuffle ({projection_mode} projections, beta={beta:g})",
               "frozen_original": frozen,
               "frozen_original_description": f"Source projection ({checkpoint_projection_mode(source_checkpoint)}) on the new cues",
               "train_cues": len(targets), "validation_cues": len(val_targets),
@@ -363,6 +370,7 @@ def parse_args():
     parser.add_argument("--output-prefix", default="balanced80", help="File prefix in an existing directory")
     parser.add_argument("--backup-prefix", help="Optional file prefix in an existing Drive directory")
     parser.add_argument("--cue-cache", help="Reuse an existing cue cache under a new output prefix")
+    parser.add_argument("--beta", type=float, help="Inverse temperature for training and retrieval (legacy default: 20)")
     parser.add_argument("--projection-mode", choices=("shared", "separate"),
                         help="Default shared; multi-seed training inherits the source mode unless overridden")
     parser.add_argument("--value-projection", choices=("identity", "block_diagonal"),
