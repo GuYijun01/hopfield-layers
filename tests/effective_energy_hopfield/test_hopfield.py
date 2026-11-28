@@ -5,6 +5,7 @@ import torch
 from . import (
     EffectiveEnergyHopfield, association_weights, effective_energy, energy_gradient, hopfield_step,
 )
+from .training import loss_terms, normalized_gram
 
 
 class EffectiveEnergyHopfieldTests(unittest.TestCase):
@@ -69,3 +70,25 @@ class EffectiveEnergyHopfieldTests(unittest.TestCase):
             hopfield_step(state, keys, 15.0, step_size=float("nan"))
         with self.assertRaises(ValueError):
             EffectiveEnergyHopfield(2, 2)(state, keys, steps=-1)
+
+    def test_compact_training_matches_explicit_values_and_parameter_gradients(self):
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(15)
+            model = EffectiveEnergyHopfield(7, 19, 5).double()
+            features = torch.randn(6, 7, dtype=torch.float64)
+            experts = torch.randn(4, 19, dtype=torch.float64)
+            initial = torch.randn(19, dtype=torch.float64)
+        targets = torch.arange(len(features)) % len(experts)
+        gram = normalized_gram(experts, initial)
+        for steps in (0, 1):
+            weights = model.associations(features, experts, steps=steps)
+            ce, mse = loss_terms(weights, targets, gram)
+            out, direct_weights = model(features, experts, steps=steps, return_associations=True)
+            expected_ce = -direct_weights[torch.arange(len(features)), targets].clamp_min(1e-12).log().mean()
+            expected_mse = (out - experts[targets]).square().mean() / experts.var(unbiased=False)
+            torch.testing.assert_close(ce, expected_ce)
+            torch.testing.assert_close(mse, expected_mse)
+            actual = torch.autograd.grad(ce + mse, tuple(model.parameters()))
+            expected = torch.autograd.grad(expected_ce + expected_mse, tuple(model.parameters()))
+            for grad, ref in zip(actual, expected):
+                torch.testing.assert_close(grad, ref)

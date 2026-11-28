@@ -31,6 +31,15 @@ class EffectiveEnergyHopfield(nn.Module):
             raise ValueError("experts must be a nonempty matrix of flattened parameter vectors")
         return self.W_q(cues), self.W_k(experts.detach())
 
+    def associations(self, cues, experts, *, steps=0, step_size=1.0):
+        """Score the initial query or its refined state without expanding expert values."""
+        if not isinstance(steps, int) or steps < 0:
+            raise ValueError("steps must be a nonnegative integer")
+        state, keys = self.project(cues, experts)
+        for _ in range(steps):
+            state = hopfield_step(state, keys, self.beta, step_size=step_size)
+        return association_weights(state, keys, self.beta)
+
     def forward(self, cues, experts, *, steps=0, step_size=1.0, return_associations=False):
         """Read out sum_u alpha_u(s) theta_u at the final state.
 
@@ -38,11 +47,6 @@ class EffectiveEnergyHopfield(nn.Module):
         the state in key space, then the final softmax supplies readout weights.
         The output shape is (..., parameter_size); weights have shape (..., num_experts).
         """
-        if not isinstance(steps, int) or steps < 0:
-            raise ValueError("steps must be a nonnegative integer")
-        state, keys = self.project(cues, experts)
-        for _ in range(steps):
-            state = hopfield_step(state, keys, self.beta, step_size=step_size)
-        weights = association_weights(state, keys, self.beta)
+        weights = self.associations(cues, experts, steps=steps, step_size=step_size)
         retrieved = weights @ experts.detach()
         return (retrieved, weights) if return_associations else retrieved
