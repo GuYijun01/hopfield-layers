@@ -5,6 +5,7 @@ import json
 import torch
 
 from .balanced_cues import fit_image_cue
+from tests.vae_parameter_memory.vae import initial_vector
 
 
 SEED_STRIDE = 10_000_000
@@ -86,3 +87,27 @@ def assemble_cue_banks(base_cache, expanded=None):
         banks[split]["targets"] = torch.cat([
             torch.full((len(block["features"]),), digit, dtype=torch.long) for digit, block in rows])
     return banks
+
+
+def load_banks(previous, base, seeds):
+    """Validate that the cue caches match the saved run's training inputs."""
+    digits = previous["digits"]
+    if digits != list(range(len(previous["memories"]))) or any(
+        [row["digit"] for row in cache["digits"]] != digits for cache in (base, seeds)
+    ):
+        raise ValueError("Cue cache and checkpoint digit orders differ")
+    initial = initial_vector(previous["initial_vae"])
+    fingerprint = hashlib.sha256()
+    for tensor in (initial, previous["memories"]):
+        fingerprint.update(tensor.contiguous().numpy().tobytes())
+    fingerprint.update(json.dumps(base["recipe"], sort_keys=True).encode())
+    if fingerprint.hexdigest() != base["signature"] or seeds["recipe"]["base_signature"] != base["signature"]:
+        raise ValueError("Cue cache, seed cache, and expert bank signatures differ")
+    banks = assemble_cue_banks(base, seeds)
+    for field, saved in (("features", "cue_features"), ("targets", "targets"),
+                         ("sources", "cue_source_indices"), ("seeds", "cue_seeds")):
+        if not torch.equal(banks["train"][field], previous[saved]):
+            raise ValueError(f"Cached training {field} differs from the baseline checkpoint")
+    if torch.isin(banks["train"]["sources"], banks["validation"]["sources"]).any():
+        raise ValueError("Training and validation source images overlap")
+    return banks, initial

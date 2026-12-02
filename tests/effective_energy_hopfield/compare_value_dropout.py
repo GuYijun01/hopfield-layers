@@ -1,15 +1,14 @@
 """Compare learned-value effective-energy retrieval with the saved cosine baseline."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 
 import torch
 
 from tests.vae_parameter_memory.hopfield import retriever_from_checkpoint
-from tests.vae_parameter_memory.vae import VAE, initial_vector
-from tests.vae_single_image_memory.seed_variants import assemble_cue_banks
+from tests.vae_parameter_memory.vae import VAE
+from tests.vae_single_image_memory.seed_variants import load_banks
 from tests.vae_single_image_memory.train_balanced import CompactObjective
 
 from .training import metrics, normalized_gram
@@ -54,30 +53,6 @@ def compare(previous, old_model, features, targets, experts, initial, *, dropout
         "training_dropout_p": dropout_p,
         "refinement_steps": 1,
     }
-
-
-def load_banks(previous, base, seeds):
-    """Validate that the cue caches match the frozen cosine run's training inputs."""
-    digits = previous["digits"]
-    if digits != list(range(len(previous["memories"]))) or any(
-        [row["digit"] for row in cache["digits"]] != digits for cache in (base, seeds)
-    ):
-        raise ValueError("Cue cache and checkpoint digit orders differ")
-    initial = initial_vector(previous["initial_vae"])
-    fingerprint = hashlib.sha256()
-    for tensor in (initial, previous["memories"]):
-        fingerprint.update(tensor.contiguous().numpy().tobytes())
-    fingerprint.update(json.dumps(base["recipe"], sort_keys=True).encode())
-    if fingerprint.hexdigest() != base["signature"] or seeds["recipe"]["base_signature"] != base["signature"]:
-        raise ValueError("Cue cache, seed cache, and expert bank signatures differ")
-    banks = assemble_cue_banks(base, seeds)
-    for field, saved in (("features", "cue_features"), ("targets", "targets"),
-                         ("sources", "cue_source_indices"), ("seeds", "cue_seeds")):
-        if not torch.equal(banks["train"][field], previous[saved]):
-            raise ValueError(f"Cached training {field} differs from the baseline checkpoint")
-    if torch.isin(banks["train"]["sources"], banks["validation"]["sources"]).any():
-        raise ValueError("Training and validation source images overlap")
-    return banks, initial
 
 
 def main():

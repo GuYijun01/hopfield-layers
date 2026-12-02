@@ -17,7 +17,7 @@ from torch.nn import functional as F
 
 from .balanced_cues import PROFILE, SAMPLING, augmentation_config
 from .evaluate import validate_checkpoint
-from .seed_variants import SEED_STRIDE, assemble_cue_banks, features_for_sources, prepare_seed_variants
+from .seed_variants import SEED_STRIDE, assemble_cue_banks, features_for_sources, load_banks, prepare_seed_variants
 from tests.vae_parameter_memory.data import digit_split, load_mnist
 from tests.vae_parameter_memory.hopfield import (
     checkpoint_projection_mode, checkpoint_value_config, make_retriever, retriever_from_checkpoint,
@@ -150,6 +150,13 @@ def run(args):
     if source_checkpoint["digits"] != list(range(10)):
         raise ValueError("Requires all ten expert memories")
     config = dict(source_checkpoint["config"])
+    width = getattr(args, "feature_size", None)
+    if width is not None:
+        if not 1 <= width <= source_checkpoint["parameter_count"]:
+            raise ValueError("Feature size must be between 1 and the full parameter count")
+        config["feature_size"] = width
+    if getattr(args, "data_dir", None) is not None:
+        config["data_dir"] = args.data_dir
     beta = getattr(args, "beta", None)
     if beta is None:
         beta = config.get("beta", 20.0)
@@ -159,6 +166,29 @@ def run(args):
     seed = config["seed"]
     seed_variants = getattr(args, "seed_variants", 1)
     multi_seed = seed_variants > 1
+    reference_base_path, reference_seed_path = (getattr(args, name, None) for name in (
+        "reference_cue_cache", "reference_seed_cache"))
+    if bool(reference_base_path) != bool(reference_seed_path):
+        raise ValueError("Provide both reference caches")
+    reference_cache, reference_banks = None, None
+    if reference_base_path:
+        protected_paths = {source, Path(reference_base_path).resolve(), Path(reference_seed_path).resolve()}
+        for prefix in filter(None, (args.output_prefix, args.backup_prefix)):
+            for suffix in ("_checkpoint.pt", "_cue_cache.pt", "_seed_cache.pt", "_training.json"):
+                if output_file(prefix, suffix).resolve() in protected_paths:
+                    raise ValueError("Choose a new output prefix to preserve the source checkpoint and reference caches")
+        reference_cache = torch.load(reference_base_path, map_location="cpu", weights_only=True)
+        reference_seeds = torch.load(reference_seed_path, map_location="cpu", weights_only=True)
+        if not multi_seed or seed_variants != reference_seeds["recipe"]["training_variants"]:
+            raise ValueError("Use the same number of seed variants as in the reference cache")
+        if reference_cache["recipe"]["augmentation"] != augmentation_config():
+            raise ValueError("The reference cache uses a different cue augmentation recipe")
+        if source_checkpoint["hopfield"]["feature_indices"].tolist() != reference_cache["recipe"]["feature_indices"]:
+            raise ValueError("Reference cache coordinates differ from the source checkpoint")
+        reference_banks, _ = load_banks(source_checkpoint, reference_cache, reference_seeds)
+        del reference_seeds
+    elif config["feature_size"] != source_checkpoint["config"]["feature_size"]:
+        raise ValueError("Changing the feature width requires the original cue and seed caches as references")
     projection_mode = getattr(args, "projection_mode", None) or (
         checkpoint_projection_mode(source_checkpoint) if multi_seed else "shared")
     source_value = checkpoint_value_config(source_checkpoint)
@@ -189,21 +219,27 @@ def run(args):
     initial = initial_vector(source_checkpoint["initial_vae"]).to(args.device)
     memories = source_checkpoint["memories"].detach().to(args.device)
     dataset = load_mnist(config["data_dir"], train=True)
-    splits = [digit_split(dataset, digit, seed + digit, config.get("train_limit", 0)) for digit in range(10)]
-    counts = []
-    for digit, (train, validation) in enumerate(splits):
-        train_count = args.images_per_digit or len(train)
-        if train_count < 1 or train_count > len(train) or args.validation_per_digit > len(validation):
-            raise ValueError(f"Digit {digit}: requested {train_count} training/{args.validation_per_digit} "
-                             f"validation images; available {len(train)}/{len(validation)}")
-        counts.append(train_count)
+    if reference_cache is None:
+        splits = [digit_split(dataset, digit, seed + digit, config.get("train_limit", 0)) for digit in range(10)]
+        counts = []
+        for digit, (train, validation) in enumerate(splits):
+            train_count = args.images_per_digit or len(train)
+            if train_count < 1 or train_count > len(train) or args.validation_per_digit > len(validation):
+                raise ValueError(f"Digit {digit}: requested {train_count} training/{args.validation_per_digit} "
+                                 f"validation images; available {len(train)}/{len(validation)}")
+            counts.append(train_count)
+        recipe = {"seed": seed, "train_limit": config.get("train_limit", 0), "lr": config["lr"],
+                  "counts": counts, "validation_per_digit": args.validation_per_digit,
+                  "augmentation": augmentation_config(), "feature_indices": feature_indices.tolist()}
+    else:
+        # Refit each cue from the exact image and seed used in the reference experiment.
+        recipe = {**reference_cache["recipe"], "feature_indices": feature_indices.tolist()}
+        counts = recipe["counts"]
+    cue_lr = recipe["lr"]
     # Fingerprint the expert bank and all cue-generation choices before reusing a cache.
     digest = hashlib.sha256()
     for value in (initial.cpu(), memories.cpu()):
         digest.update(value.numpy().tobytes())
-    recipe = {"seed": seed, "train_limit": config.get("train_limit", 0), "lr": config["lr"],
-              "counts": counts, "validation_per_digit": args.validation_per_digit,
-              "augmentation": augmentation_config(), "feature_indices": feature_indices.tolist()}
     digest.update(json.dumps(recipe, sort_keys=True).encode())
     signature = digest.hexdigest()
     cache_path = output_file(args.output_prefix, "_cue_cache.pt")
@@ -219,14 +255,24 @@ def run(args):
         if cache_source.resolve() != cache_path.resolve():
             save_torch(cache, cache_path)
     for digit in range(len(cache["digits"]), 10):
-        train, validation = splits[digit]
-        print(f"Digit {digit}: {counts[digit]} training and {args.validation_per_digit} validation source images", flush=True)
-        cache["digits"].append({
-            "digit": digit,
-            "train": cache_features(source_checkpoint["initial_vae"], dataset, train, counts[digit],
-                                    feature_indices, config["lr"], args.device, seed + 1000 + digit * 10000),
-            "validation": cache_features(source_checkpoint["initial_vae"], dataset, validation, args.validation_per_digit,
-                                         feature_indices, config["lr"], args.device, seed + 1000000 + digit * 10000)})
+        if reference_cache is None:
+            train, validation = splits[digit]
+            print(f"Digit {digit}: {counts[digit]} training and {args.validation_per_digit} validation source images", flush=True)
+            digit_cache = {
+                "digit": digit,
+                "train": cache_features(source_checkpoint["initial_vae"], dataset, train, counts[digit],
+                                        feature_indices, cue_lr, args.device, seed + 1000 + digit * 10000),
+                "validation": cache_features(source_checkpoint["initial_vae"], dataset, validation, args.validation_per_digit,
+                                             feature_indices, cue_lr, args.device, seed + 1000000 + digit * 10000)}
+        else:
+            digit_cache = {"digit": digit}
+            for split in ("train", "validation"):
+                row = reference_cache["digits"][digit][split]
+                print(f"Digit {digit}, {split}: regenerating {len(row['sources'])} paired cues", flush=True)
+                features = features_for_sources(source_checkpoint["initial_vae"], dataset, row["sources"], row["seeds"],
+                                                feature_indices, cue_lr, args.device)
+                digit_cache[split] = {"sources": row["sources"], "seeds": row["seeds"], "features": features}
+        cache["digits"].append(digit_cache)
         save_torch(cache, cache_path)
         backup(args, "_cue_cache.pt")
     # Also back up a reused cache when the backup destination is newly supplied.
@@ -245,9 +291,26 @@ def run(args):
             backup(args, "_seed_cache.pt")
 
         expanded = prepare_seed_variants(cache, existing, source_checkpoint["initial_vae"], dataset,
-                                         feature_indices, config["lr"], args.device, seed_variants, persist_variants)
+                                         feature_indices, cue_lr, args.device, seed_variants, persist_variants)
         persist_variants(expanded)
+        del existing
     banks = assemble_cue_banks(cache, expanded)
+    source_banks = banks if reference_banks is None else reference_banks
+    if reference_banks is not None:
+        for split in banks:
+            if any(not torch.equal(banks[split][field], reference_banks[split][field])
+                   for field in ("sources", "seeds", "targets")):
+                raise ValueError(f"Regenerated {split} cues do not match reference images, seeds and labels")
+    source_retriever = retriever_from_checkpoint(source_checkpoint, args.device).eval()
+    frozen = {split: CompactObjective(source_retriever, bank["features"].to(args.device),
+                                      bank["targets"].to(args.device), memories, initial).metrics()
+              for split, bank in source_banks.items()}
+    if multi_seed:
+        original = assemble_cue_banks(reference_cache if reference_cache is not None else cache)["train"]
+        frozen["cached_training"] = CompactObjective(source_retriever, original["features"].to(args.device),
+                                                      original["targets"].to(args.device), memories, initial).metrics()
+        del original
+    del source_retriever, source_banks, cache, expanded
     train_features = banks["train"]["features"].to(args.device)
     val_features = banks["validation"]["features"].to(args.device)
     targets = banks["train"]["targets"].to(args.device)
@@ -255,15 +318,8 @@ def run(args):
     if multi_seed:
         heldout_features = banks["heldout_seed"]["features"].to(args.device)
         heldout_targets = banks["heldout_seed"]["targets"].to(args.device)
-    source_retriever = retriever_from_checkpoint(source_checkpoint, args.device)
-    frozen = {"train": CompactObjective(source_retriever, train_features, targets, memories, initial).metrics(),
-              "validation": CompactObjective(source_retriever, val_features, val_targets, memories, initial).metrics()}
-    if multi_seed:
-        frozen["heldout_seed"] = CompactObjective(source_retriever, heldout_features, heldout_targets, memories, initial).metrics()
-        original = assemble_cue_banks(cache)["train"]
-        frozen["cached_training"] = CompactObjective(source_retriever, original["features"].to(args.device),
-                                                      original["targets"].to(args.device), memories, initial).metrics()
-    del source_retriever
+    comparing_widths = reference_banks is not None
+    del reference_banks, reference_cache
     report = {"source_checkpoint": str(source), "config": vars(args), "training_config": config,
               "lr_schedule": schedule,
               "projection_mode": projection_mode,
@@ -272,7 +328,9 @@ def run(args):
               "augmentation_profile": PROFILE, "augmentation_config": augmentation_config(),
               "plot_title": f"Balanced 80-view cues, per-update shuffle ({projection_mode} projections, beta={beta:g})",
               "frozen_original": frozen,
-              "frozen_original_description": f"Source projection ({checkpoint_projection_mode(source_checkpoint)}) on the new cues",
+              "frozen_original_description": (
+                  "Source projection scored on the original paired caches" if comparing_widths else
+                  f"Source projection ({checkpoint_projection_mode(source_checkpoint)}) on the new cues"),
               "train_cues": len(targets), "validation_cues": len(val_targets),
               "training_images": sum(counts), "seed_variants": seed_variants,
               "heldout_seed_cues": len(heldout_targets) if multi_seed else 0,
@@ -335,6 +393,14 @@ def run(args):
                                   "lr_schedule": schedule, "history": history,
                                   "training_images": sum(counts[:digit + 1]),
                                   "heldout_seed_cues": int(heldout_mask.sum()) if multi_seed else 0})
+        if comparing_widths and digit + 1 == len(memories):
+            report["feature_width_comparison"] = [
+                {"split": split, "old_feature_size": source_checkpoint["config"]["feature_size"],
+                 "new_feature_size": len(feature_indices),
+                 "old_accuracy_pct": 100 * frozen[split]["cue_accuracy"],
+                 "new_accuracy_pct": 100 * history[-1][split]["cue_accuracy"],
+                 "accuracy_change_pp": 100 * (history[-1][split]["cue_accuracy"] - frozen[split]["cue_accuracy"])}
+                for split in banks]
         output_file(args.output_prefix, "_training.json").write_text(json.dumps(report, indent=2) + "\n")
         trained = {"experiment": "single_image_5update_v1", "cue_representation": "parameter_delta_v1",
                    "hopfield_cue_protocol": PROFILE, "augmentation_profile": PROFILE,
@@ -361,6 +427,9 @@ def run(args):
         backup(args, "_checkpoint.pt")
         backup(args, "_training.json")
         print(f"Stage {digit + 1}: " + json.dumps(history[-1]), flush=True)
+    if comparing_widths:
+        print("Paired coordinate-width comparison: " + json.dumps(report["feature_width_comparison"], indent=2),
+              flush=True)
     return report
 
 
@@ -370,6 +439,10 @@ def parse_args():
     parser.add_argument("--output-prefix", default="balanced80", help="File prefix in an existing directory")
     parser.add_argument("--backup-prefix", help="Optional file prefix in an existing Drive directory")
     parser.add_argument("--cue-cache", help="Reuse an existing cue cache under a new output prefix")
+    parser.add_argument("--feature-size", type=int, help="Width of the new cue/key coordinate grid")
+    parser.add_argument("--reference-cue-cache", help="Original cue cache for a paired width comparison")
+    parser.add_argument("--reference-seed-cache", help="Original expanded seed cache for a paired width comparison")
+    parser.add_argument("--data-dir", help="Override the source checkpoint's MNIST cache directory")
     parser.add_argument("--beta", type=float, help="Inverse temperature for training and retrieval (legacy default: 20)")
     parser.add_argument("--projection-mode", choices=("shared", "separate"),
                         help="Default shared; multi-seed training inherits the source mode unless overridden")

@@ -197,3 +197,63 @@ class BalancedTrainingTests(unittest.TestCase):
             self.assertTrue(loaded.separate_projections)
             self.assertFalse(torch.equal(loaded.query_encoder.weight, loaded.key_encoder.weight))
             torch.testing.assert_close(trained["memories"], source_checkpoint["memories"], atol=0, rtol=0)
+
+    def test_width_comparison_scores_each_checkpoint_on_its_paired_cache(self):
+        data = TensorDataset(torch.rand(200, 784), torch.arange(10).repeat_interleave(20))
+        data.targets = data.tensors[1]
+        source_checkpoint = {
+            "experiment": "single_image_5update_v1", "cue_representation": "parameter_delta_v1",
+            "config": {"seed": 42, "batch_size": 16, "lr": 0.001, "feature_size": 4,
+                       "association_size": 3, "data_dir": "unused", "train_limit": 20,
+                       "hopfield_steps": 2, "hopfield_lr": 0.0005},
+            "parameter_count": 16, "initial_vae": {"parameters": torch.randn(16)},
+            "memories": torch.randn(10, 16), "digits": list(range(10)),
+            "hopfield": make_retriever(16, 4, 3).state_dict(),
+        }
+
+        def fake_features(state, dataset, sources, seeds, coordinates, lr, device):
+            return (sources[:, None] * 0.02 + seeds[:, None].remainder(37) * 0.03
+                    + coordinates[None, :] * 0.13).sin()
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.pt"
+            torch.save(source_checkpoint, source)
+            baseline = Namespace(source=str(source), output_prefix=str(root / "original"),
+                                 backup_prefix=None, images_per_digit=3, validation_per_digit=1,
+                                 hopfield_steps=None, hopfield_lr=None, log_every=1, threads=1,
+                                 device="cpu", seed_variants=3, beta=15.0, projection_mode="separate")
+            old_checkpoint = root / "original_checkpoint.pt"
+            old_cues = root / "original_cue_cache.pt"
+            old_seeds = root / "original_seed_cache.pt"
+
+            with patch("tests.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
+                 patch("tests.vae_single_image_memory.train_balanced.features_for_sources", side_effect=fake_features), \
+                 patch("tests.vae_single_image_memory.seed_variants.features_for_sources", side_effect=fake_features):
+                old_report = run(baseline)
+                protected = {path: path.read_bytes() for path in (old_checkpoint, old_cues, old_seeds)}
+                wide = Namespace(**{**vars(baseline), "source": str(old_checkpoint),
+                                    "output_prefix": str(root / "wide"), "feature_size": 8,
+                                    "reference_cue_cache": str(old_cues), "reference_seed_cache": str(old_seeds)})
+                wide_report = run(wide)
+                with patch("tests.vae_single_image_memory.train_balanced.features_for_sources") as regenerate_base, \
+                     patch("tests.vae_single_image_memory.seed_variants.features_for_sources") as regenerate_seeds:
+                    resumed = run(wide)
+                regenerate_base.assert_not_called()
+                regenerate_seeds.assert_not_called()
+
+            saved = torch.load(root / "wide_checkpoint.pt", weights_only=True)
+            self.assertEqual(saved["hopfield"]["query_encoder.weight"].shape, (3, 8))
+            self.assertEqual(saved["hopfield"]["key_encoder.weight"].shape, (3, 8))
+            torch.testing.assert_close(saved["hopfield"]["feature_indices"], torch.linspace(0, 15, 8).round().long())
+            torch.testing.assert_close(saved["memories"], source_checkpoint["memories"])
+            self.assertEqual(saved["lr_schedule"], old_report["lr_schedule"])
+            self.assertEqual(wide_report["feature_width_comparison"], resumed["feature_width_comparison"])
+            for row in wide_report["feature_width_comparison"]:
+                split = row["split"]
+                self.assertEqual(row["old_feature_size"], 4)
+                self.assertEqual(row["new_feature_size"], 8)
+                self.assertAlmostEqual(row["old_accuracy_pct"],
+                                       100 * old_report["stages"][-1]["history"][-1][split]["cue_accuracy"])
+            for path, original_bytes in protected.items():
+                self.assertEqual(path.read_bytes(), original_bytes)
