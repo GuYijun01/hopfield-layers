@@ -92,6 +92,47 @@ class BalancedTrainingTests(unittest.TestCase):
                 for name, parameter in original.named_parameters():
                     torch.testing.assert_close(dict(compact.named_parameters())[name].grad, parameter.grad, atol=1e-10, rtol=1e-10)
 
+    def test_attention_dropout_masks_full_values_and_uses_clean_classification_weights(self):
+        memories = torch.randn(4, 23, dtype=torch.float64)
+        initial = torch.randn(23, dtype=torch.float64) + 2
+        cues, targets = torch.randn(32, 23, dtype=torch.float64), torch.arange(32) % 4
+        model = make_retriever(23, 11, 7, projection_mode="separate", attention_dropout=0.1).double()
+        reference = copy.deepcopy(model).eval()
+        clean_output, clean_weights = retrieve_parameters(reference, cues, memories, initial)
+        variance = memories.var(unbiased=False).clamp_min(1e-8)
+        association = F.nll_loss(clean_weights.clamp_min(1e-12).log(), targets)
+
+        torch.manual_seed(47)
+        masked_weights = F.dropout(clean_weights, p=0.1, training=True)
+        self.assertFalse(torch.allclose(masked_weights.sum(-1), clean_weights.sum(-1)))
+        expected_output = masked_weights @ memories
+        expected_mse = F.mse_loss(expected_output, memories[targets]) / variance
+        (association + expected_mse).backward()
+
+        torch.manual_seed(47)
+        output, weights = retrieve_parameters(model, cues, memories, initial)
+        torch.testing.assert_close(output, expected_output, atol=1e-12, rtol=1e-12)
+        torch.testing.assert_close(weights, clean_weights, atol=0, rtol=0)
+
+        objective = CompactObjective(model, cues[:, model.feature_indices], targets, memories, initial)
+        torch.manual_seed(47)
+        total, compact_association, compact_mse, accuracy = objective()
+        total.backward()
+        torch.testing.assert_close(compact_association, association, atol=1e-12, rtol=1e-12)
+        torch.testing.assert_close(compact_mse, expected_mse, atol=1e-12, rtol=1e-12)
+        torch.testing.assert_close(accuracy, (clean_weights.argmax(-1) == targets).float().mean())
+        for parameter, expected in zip(model.parameters(), reference.parameters()):
+            torch.testing.assert_close(parameter.grad, expected.grad, atol=1e-10, rtol=1e-10)
+
+        rng = torch.random.get_rng_state()
+        metrics = objective.metrics()
+        torch.testing.assert_close(torch.random.get_rng_state(), rng)
+        self.assertTrue(model.training)
+        self.assertAlmostEqual(metrics["normalized_parameter_mse"], float(
+            F.mse_loss(clean_output.detach(), memories[targets]) / variance), places=12)
+        evaluated, _ = retrieve_parameters(model.eval(), cues, memories, initial)
+        torch.testing.assert_close(evaluated, clean_output, atol=0, rtol=0)
+
     def test_exact_300_300_schedule_preserves_adam_moments(self):
         schedule = learning_rate_schedule(600, 0.001, 300, 0.0003)
         parameter = torch.nn.Parameter(torch.tensor([1.0]))
@@ -126,6 +167,8 @@ class BalancedTrainingTests(unittest.TestCase):
             "parameter_count": 16, "initial_vae": {"parameters": torch.randn(16)},
             "memories": torch.randn(10, 16), "digits": list(range(10)),
             "hopfield": make_retriever(16, 8, 4).state_dict()}
+        source_coordinates = source_checkpoint["hopfield"]["feature_indices"].flip(0)
+        source_checkpoint["hopfield"]["feature_indices"] = source_coordinates
 
         def fake_features(state, dataset, indices, count, coordinates, lr, device, seed):
             return {"features": torch.randn(count, len(coordinates)), "sources": indices[:count],
@@ -177,6 +220,7 @@ class BalancedTrainingTests(unittest.TestCase):
             self.assertEqual(trained["config"]["lr_drop_after"], 3)
             self.assertEqual(trained["lr_schedule"], scheduled["lr_schedule"])
             args.beta = 40.0
+            args.attention_dropout = 0.1
             args.projection_mode = "separate"
             args.output_prefix += "_qk"
             args.backup_prefix += "_qk"
@@ -193,6 +237,11 @@ class BalancedTrainingTests(unittest.TestCase):
             self.assertNotIn("encoder.weight", trained["hopfield"])
             loaded = retriever_from_checkpoint(trained, "cpu")
             self.assertEqual(loaded.beta, 40.0)
+            self.assertEqual(loaded.attention_dropout, 0.1)
+            self.assertEqual(trained["config"]["attention_dropout"], 0.1)
+            self.assertEqual(separated["training_config"]["attention_dropout"], 0.1)
+            self.assertEqual(retriever_from_checkpoint(source_checkpoint, "cpu").attention_dropout, 0.0)
+            torch.testing.assert_close(loaded.feature_indices, source_coordinates)
             self.assertEqual(separated["training_config"]["beta"], 40.0)
             self.assertTrue(loaded.separate_projections)
             self.assertFalse(torch.equal(loaded.query_encoder.weight, loaded.key_encoder.weight))

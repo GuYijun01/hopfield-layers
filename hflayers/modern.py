@@ -18,13 +18,16 @@ class ModernHopfield(nn.Module):
     is reversed after retrieval, preserving the weighted memory mixture.
     ``feature_size`` bounds projection cost for very large parameter vectors.
     Feature indices are deterministic and saved in the state dict.
+    Optional attention dropout masks the readout coefficients during training.
+    Returned associations are the clean softmax probabilities.
 
     This implements exactly one softmax association (update_steps_max=0).
     """
 
     def __init__(self, input_size, association_size=64, feature_size=2048,
                  beta=20.0, update_steps_max=0, separate_projections=False,
-                 value_projection="identity", value_block_size=16, value_seed=0):
+                 value_projection="identity", value_block_size=16, value_seed=0, *,
+                 attention_dropout=0.0):
         super().__init__()
         if min(input_size, association_size, feature_size) <= 0 or beta <= 0:
             raise ValueError("Dimensions and beta must be positive")
@@ -32,9 +35,12 @@ class ModernHopfield(nn.Module):
             raise ValueError("ModernHopfield requires update_steps_max=0")
         if value_projection not in ("identity", "block_diagonal"):
             raise ValueError("value_projection must be identity or block_diagonal")
+        if not 0 <= attention_dropout < 1:
+            raise ValueError("attention_dropout must be in [0, 1)")
         self.input_size = input_size
         self.update_steps_max = 0
         self.beta = beta
+        self.attention_dropout = attention_dropout
         self.separate_projections = separate_projections
         self.value_projection_mode = value_projection
         size = min(feature_size, input_size)
@@ -57,6 +63,9 @@ class ModernHopfield(nn.Module):
     def project_keys(self, features):
         return self.key_encoder(features) if self.separate_projections else self.encoder(features)
 
+    def readout_weights(self, associations):
+        return F.dropout(associations, p=self.attention_dropout, training=self.training)
+
     def forward(self, cues, memories, return_associations=False, *, values=None):
         if cues.ndim < 2 or memories.ndim not in (2, 3):
             raise ValueError("Use batched cues and shared or batched memories")
@@ -77,6 +86,7 @@ class ModernHopfield(nn.Module):
         queries = F.normalize(self.project_queries((queries - center) / scale), dim=-1)
         keys = F.normalize(self.project_keys((keys - center) / scale), dim=-1)
         associations = (self.beta * (queries @ keys.transpose(-1, -2))).softmax(dim=-1)
-        retrieved = (self.value_projection.retrieve(associations, values) if self.value_projection is not None
-                     else associations @ values)
+        weights = self.readout_weights(associations)
+        retrieved = (self.value_projection.retrieve(weights, values) if self.value_projection is not None
+                     else weights @ values)
         return (retrieved, associations) if return_associations else retrieved

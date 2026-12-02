@@ -7,7 +7,12 @@ from hflayers.modern import ModernHopfield
 @torch.no_grad()
 def retriever_metrics(hopfield, cues, targets, memories, initial):
     """Evaluate both terms of the actual objective without updating any weights."""
-    retrieved, weights = retrieve_parameters(hopfield, cues, memories, initial)
+    training = hopfield.training
+    hopfield.eval()
+    try:
+        retrieved, weights = retrieve_parameters(hopfield, cues, memories, initial)
+    finally:
+        hopfield.train(training)
     association = F.nll_loss(weights.clamp_min(1e-12).log(), targets)
     reconstruction = F.mse_loss(retrieved, memories[targets]) / memories.var(unbiased=False).clamp_min(1e-8)
     return {"total_loss": (association + reconstruction).item(),
@@ -59,13 +64,14 @@ def train_retriever(hopfield, cues, targets, memories, steps, lr, initial, *,
 
 
 def make_retriever(parameter_count, feature_size=2048, association_size=64, *, beta=20.0, projection_mode="shared",
-                    value_projection="identity", value_block_size=16, value_seed=0):
+                    value_projection="identity", value_block_size=16, value_seed=0, attention_dropout=0.0):
     if projection_mode not in ("shared", "separate"):
         raise ValueError("projection_mode must be 'shared' or 'separate'")
     return ModernHopfield(parameter_count, association_size, feature_size,
                           beta=beta, update_steps_max=0,
                           separate_projections=projection_mode == "separate",
-                          value_projection=value_projection, value_block_size=value_block_size, value_seed=value_seed)
+                          value_projection=value_projection, value_block_size=value_block_size, value_seed=value_seed,
+                          attention_dropout=attention_dropout)
 
 
 def checkpoint_projection_mode(checkpoint):
@@ -95,6 +101,7 @@ def retriever_from_checkpoint(checkpoint, device):
     model = make_retriever(checkpoint["parameter_count"], config["feature_size"],
                            config["association_size"],
                            beta=config.get("beta", 20.0), projection_mode=checkpoint_projection_mode(checkpoint),
+                           attention_dropout=config.get("attention_dropout", 0.0),
                            **checkpoint_value_config(checkpoint)).to(device)
     model.load_state_dict(checkpoint["hopfield"])
     return model
@@ -103,12 +110,11 @@ def retriever_from_checkpoint(checkpoint, device):
 def retrieve_parameters(hopfield, delta_cues, memories, initial):
     """Keys use final-minus-initial deltas; return full absolute VAE parameters.
 
-    Cues and keys share a coordinate origin. Identity values retrieve deltas
-    and add initial parameters back. Block values encode full expert weights
-    and reverse the transform after the single association.
+    With unit-sum associations, mixing deltas and adding the initialization
+    recovers the absolute mixture. A masked readout mixes absolute values
+    directly because the masked coefficients may no longer sum to one.
     """
-    if hopfield.value_projection is not None:
-        # Project full expert parameters as values; only keys use the delta origin.
+    if hopfield.value_projection is not None or (hopfield.training and hopfield.attention_dropout):
         return hopfield(delta_cues, memories - initial, return_associations=True, values=memories)
     delta, weights = hopfield(delta_cues, memories - initial, return_associations=True)
     return delta + initial, weights

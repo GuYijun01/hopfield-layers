@@ -83,10 +83,10 @@ def cache_features(initial_state, dataset, indices, count, feature_indices, lr, 
 class CompactObjective:
     """Same cosine association and full-parameter MSE, without NxD retrieval.
 
-    For memory deltas A, weights alpha and one-hot targets y:
-    MSE = mean_i [(alpha_i-y_i) (A A^T / D) (alpha_i-y_i)^T].
-    The memory Gram matrix uses float64 to limit cancellation near exact recall.
-    This preserves gradients to shared or separate encoders; values remain full memories.
+    With memory rows M, readout weights a and one-hot targets y, the
+    squared error is (a-y) (M M^T / D) (a-y)^T. Unit-sum readouts can
+    use memory deltas in place of M. Dropout requires absolute memories.
+    The Gram matrices use float64 to limit cancellation near exact recall.
     """
     def __init__(self, hopfield, features, targets, memories, initial):
         self.hopfield, self.targets = hopfield, targets
@@ -101,18 +101,24 @@ class CompactObjective:
         self.one_hot = F.one_hot(targets, len(memories))
         self.memories = memories.double()
         self.target_norms = self.memories.square().mean(-1)
+        self.absolute_gram = None
+        if hopfield.attention_dropout and hopfield.value_projection is None:
+            self.absolute_gram = self.memories @ self.memories.T / memories.shape[-1]
 
     def associations(self):
         queries = F.normalize(self.hopfield.project_queries(self.queries), dim=-1)
         keys = F.normalize(self.hopfield.project_keys(self.keys), dim=-1)
         return (self.hopfield.beta * (queries @ keys.T)).softmax(-1)
 
-    def __call__(self):
+    def __call__(self, *, apply_dropout=True):
         weights = self.associations()
         association = F.nll_loss(weights.clamp_min(1e-12).log(), self.targets)
+        masking = apply_dropout and self.hopfield.training and self.hopfield.attention_dropout > 0
+        readout_weights = self.hopfield.readout_weights(weights) if masking else weights
         if self.hopfield.value_projection is None:
-            error = weights.double() - self.one_hot
-            parameter = ((error @ self.gram) * error).sum(-1).mean().clamp_min(0) / self.variance
+            error = readout_weights.double() - self.one_hot
+            gram = self.absolute_gram if masking else self.gram
+            parameter = ((error @ gram) * error).sum(-1).mean().clamp_min(0) / self.variance
         else:
             # Linear reversal commutes with weighted retrieval. Decode the small
             # expert bank, then compute exact full-parameter loss using Gram terms.
@@ -120,7 +126,7 @@ class CompactObjective:
             decoded = self.hopfield.value_projection.round_trip(self.memories)
             gram = decoded @ decoded.T / decoded.shape[-1]
             cross = decoded @ self.memories.T / decoded.shape[-1]
-            coefficients = weights.double()
+            coefficients = readout_weights.double()
             per_cue = ((coefficients @ gram) * coefficients).sum(-1)
             per_cue -= 2 * (coefficients * cross[:, self.targets].T).sum(-1)
             per_cue += self.target_norms[self.targets]
@@ -131,7 +137,7 @@ class CompactObjective:
     @torch.no_grad()
     def metrics(self):
         return dict(zip(("total_loss", "association_loss", "normalized_parameter_mse", "cue_accuracy"),
-                        [float(value) for value in self()]))
+                        [float(value) for value in self(apply_dropout=False)]))
 
 
 def run(args):
@@ -163,6 +169,8 @@ def run(args):
     if not math.isfinite(beta) or beta <= 0:
         raise ValueError("beta must be finite and positive")
     config["beta"] = beta
+    attention_dropout = getattr(args, "attention_dropout", 0.0)
+    config["attention_dropout"] = attention_dropout
     seed = config["seed"]
     seed_variants = getattr(args, "seed_variants", 1)
     multi_seed = seed_variants > 1
@@ -208,7 +216,14 @@ def run(args):
     VAE()  # Preserve the original projection initialization sequence.
     hopfield = make_retriever(source_checkpoint["parameter_count"], config["feature_size"],
                               config["association_size"], beta=beta, projection_mode=projection_mode,
-                              value_projection=value_mode, value_block_size=value_size, value_seed=value_seed).to(args.device)
+                              value_projection=value_mode, value_block_size=value_size, value_seed=value_seed,
+                              attention_dropout=attention_dropout)
+    if config["feature_size"] == source_checkpoint["config"]["feature_size"]:
+        saved_indices = source_checkpoint["hopfield"]["feature_indices"]
+        if saved_indices.shape != hopfield.feature_indices.shape:
+            raise ValueError("Source feature indices do not match the configured feature width")
+        hopfield.feature_indices.copy_(saved_indices)
+    hopfield.to(args.device)
     print(f"Projection mode: {projection_mode}; trainable weights: "
           f"{sum(p.numel() for p in hopfield.parameters())}", flush=True)
     if value_mode == "block_diagonal":
@@ -324,6 +339,7 @@ def run(args):
               "lr_schedule": schedule,
               "projection_mode": projection_mode,
               "value_projection": value_mode, "value_block_size": value_size, "value_seed": value_seed,
+              "attention_dropout": attention_dropout,
               "trainable_parameters": sum(p.numel() for p in hopfield.parameters()),
               "augmentation_profile": PROFILE, "augmentation_config": augmentation_config(),
               "plot_title": f"Balanced 80-view cues, per-update shuffle ({projection_mode} projections, beta={beta:g})",
@@ -338,7 +354,12 @@ def run(args):
               "protocol": "Five independent 16-view draws from fresh permutations of one image's 80-view pool. "
                           "Views may recur across updates. Distinct source images from the original 90/10 split; "
                           "validation previously selected experts but never updates or selects Hopfield. "
-                          "Unchanged full-batch CE plus normalized full-parameter MSE; no test data.", "stages": []}
+                           "Full-batch CE plus normalized full-parameter MSE; no test data.", "stages": []}
+    if attention_dropout:
+        report["plot_title"] += f", attention dropout p={attention_dropout:g}"
+        report["protocol"] += (" During training, post-softmax inverted dropout masks only the absolute"
+                               " expert readout for parameter MSE. Association CE and all reported metrics"
+                               " use the clean softmax.")
     if multi_seed:
         report["protocol"] += (f" Average equally over {seed_variants} training seed realizations per image. "
                                "Reuse original cues as variant one. Hold out the next seed-offset role "
@@ -444,6 +465,8 @@ def parse_args():
     parser.add_argument("--reference-seed-cache", help="Original expanded seed cache for a paired width comparison")
     parser.add_argument("--data-dir", help="Override the source checkpoint's MNIST cache directory")
     parser.add_argument("--beta", type=float, help="Inverse temperature for training and retrieval (legacy default: 20)")
+    parser.add_argument("--attention-dropout", type=float, default=0.0,
+                        help="Post-softmax dropout for the parameter readout during training")
     parser.add_argument("--projection-mode", choices=("shared", "separate"),
                         help="Default shared; multi-seed training inherits the source mode unless overridden")
     parser.add_argument("--value-projection", choices=("identity", "block_diagonal"),
@@ -474,6 +497,8 @@ def parse_args():
         parser.error("--seed-cache requires --seed-variants greater than one")
     if args.value_block_size is not None and args.value_block_size < 1:
         parser.error("Value block size must be positive")
+    if not 0 <= args.attention_dropout < 1:
+        parser.error("Attention dropout must be in [0, 1)")
     return args
 
 
