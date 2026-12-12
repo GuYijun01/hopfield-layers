@@ -1,0 +1,40 @@
+# MNIST parameter memory experiments
+
+The [single-image cosine reference run](vae_single_image_memory/README.md#cosine-reference-run)
+uses **16,384 of 150,139 VAE coordinates** for both queries and keys. Its two
+independent 64-dimensional projections have **2,097,152 trainable weights**.
+The ten expert VAEs stay frozen. The run reached **88.30% validation accuracy**
+at step 600 with beta=15. See the
+[matching checkpoint and caches](vae_single_image_memory/README.md#reuse-the-matching-checkpoint-and-caches)
+to reuse the saved run.
+
+## Python files for cosine retrieval
+
+The entry point is `python -m tests.vae_single_image_memory.train_balanced`
+from the repository root. The table follows the completed run at
+[`c31c3b4`](https://github.com/GuYijun01/hopfield-layers/commit/c31c3b4616596f56340c0b9f6332c576c7dc3b6e).
+
+| File | Role in the run |
+| --- | --- |
+| [`tests/vae_single_image_memory/train_balanced.py`](vae_single_image_memory/train_balanced.py) | Runs sequential replay. `CompactObjective` computes cosine associations, cross-entropy and normalized full-parameter MSE. |
+| [`hflayers/modern.py`](../hflayers/modern.py) | Defines `ModernHopfield`, the shared coordinate indices, query and key projections, and full-vector readout. |
+| [`tests/vae_parameter_memory/hopfield.py`](vae_parameter_memory/hopfield.py) | Builds and reloads the retriever and restores absolute VAE parameters after retrieval. |
+| [`tests/vae_parameter_memory/vae.py`](vae_parameter_memory/vae.py) | Defines the VAE shared by experts and cue generators, its loss and parameter serialization. |
+| [`tests/vae_parameter_memory/data.py`](vae_parameter_memory/data.py) | Loads MNIST images for the saved source indices. |
+| [`tests/vae_single_image_memory/balanced_cues.py`](vae_single_image_memory/balanced_cues.py) | Builds 80 views of one image and resamples 16 views per update. |
+| [`tests/vae_single_image_memory/cues.py`](vae_single_image_memory/cues.py) | Resets VAE2 and Adam, runs five updates and returns the full parameter change. |
+| [`tests/vae_single_image_memory/seed_variants.py`](vae_single_image_memory/seed_variants.py) | Selects cue coordinates and assembles training, validation and held-out-seed banks. |
+| [`tests/vae_single_image_memory/evaluate.py`](vae_single_image_memory/evaluate.py) | Validates the source checkpoint. Also provides single-image inference. |
+| [`tests/vae_single_image_memory/augment.py`](vae_single_image_memory/augment.py) | Resolves the augmentation profile used in checkpoint validation. |
+
+The imports also load four package `__init__.py` files, `hflayers/activation.py`,
+`hflayers/functional.py`, `hflayers/block_values.py`,
+`tests/vae_parameter_memory/evaluate.py` and `tests/vae_parameter_memory/cues.py`.
+The reference run uses identity values, so the optional block-diagonal value
+projection stays disabled.
+
+## Related experiments
+
+- [VAE parameter memory](vae_parameter_memory/README.md) describes expert training and the earlier 50-update block cues.
+- [Effective-energy Hopfield](effective_energy_hopfield/train_compare_beta15.ipynb) compares a separate raw dot-product retriever with the cosine model.
+- [Single-image evaluation and plots](vae_single_image_memory/results/README.md) covers test-set reporting.

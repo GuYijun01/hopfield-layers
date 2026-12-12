@@ -1,5 +1,85 @@
 # Experiment 2: five-update cues and single-image test adaptation
 
+## Cosine reference run
+
+Cell 10 of `MNIST-Class IL (1).ipynb` completed the **16,384-coordinate**
+run on 2026-12-02 at
+[`c31c3b4`](https://github.com/GuYijun01/hopfield-layers/commit/c31c3b4616596f56340c0b9f6332c576c7dc3b6e).
+See the [Python file guide](../README.md#python-files-for-cosine-retrieval)
+for the training, cue generation and retrieval code.
+
+VAE2 starts from the shared initialization and takes five Adam updates on
+[balanced views](#balanced-transforms-per-update-shuffle-and-more-source-images)
+of one image. The cue and each expert key use parameter changes relative to
+that same initialization. Both select **16,384 evenly spaced coordinates**
+(10.91% of 150,139).
+
+The retriever standardizes both inputs using the expert bank's per-coordinate
+mean and standard deviation. It applies separate bias-free query and key
+matrices, then normalizes each projected vector to unit length. The association
+weights are `softmax(15 × cosine_similarity)`. Each matrix has shape
+64 × 16,384, giving **2,097,152 trainable weights** in total.
+
+With identity values, the retriever mixes full expert deltas and adds back
+the shared initialization. This yields the weighted average of the frozen
+experts' full 150,139-parameter vectors without a learned value projection.
+
+### Recorded results
+
+Both widths used beta=15 and the same source images and seeds.
+Three seeds per training image produced 15,000 cues. A fourth seed tested
+the same 5,000 images, while validation used 1,000 different images.
+Each trained stage used 600 Adam updates at 0.0005 for steps 1–300 and
+0.0003 for steps 301–600.
+
+| Final stage, step 600 | 2,048 coordinates | 16,384 coordinates |
+| --- | ---: | ---: |
+| Training accuracy | 93.77% | 97.95% |
+| Validation accuracy | 88.00% | 88.30% |
+| Held-out-seed accuracy | 89.94% | 90.50% |
+
+Cell 12 reports the best logged validation accuracy of **88.70% at step 535**.
+The saved final checkpoint is from step 600. These results cover the training
+and validation splits only. The notebook reports no official MNIST test score
+for this run.
+
+### Reproduce the width comparison
+
+Run this cell from the repository root at `c31c3b4` with Drive mounted in Colab.
+The original 2,048-coordinate caches identify the images and seeds used to
+regenerate the wider cues. The `_repeat` suffix preserves the original run.
+
+```bash
+%%bash
+folder=/content/drive/MyDrive/NEURO/hopfield_experiment2
+python -m tests.vae_single_image_memory.train_balanced \
+  --source "$folder/balanced80_qk_seeds3_beta15_20261128T015215633918Z_checkpoint.pt" \
+  --reference-cue-cache "$folder/balanced80_qk_seeds3_cue_cache.pt" \
+  --reference-seed-cache "$folder/balanced80_qk_seeds3_seed_cache.pt" \
+  --feature-size 16384 --seed-variants 3 --beta 15 \
+  --projection-mode separate --value-projection identity \
+  --data-dir /content/mnist-data --device cuda \
+  --output-prefix "$folder/balanced80_qk_seeds3_beta15_f16384_repeat"
+```
+
+### Reuse the matching checkpoint and caches
+
+Cell 10 saved the following three files with the same 16,384 coordinate
+indices. Use them together when reusing the saved cues.
+
+| Argument | File in `hopfield_experiment2/` |
+| --- | --- |
+| `--source` | `balanced80_qk_seeds3_beta15_f16384_checkpoint.pt` |
+| `--cue-cache` | `balanced80_qk_seeds3_beta15_f16384_cue_cache.pt` |
+| `--seed-cache` | `balanced80_qk_seeds3_beta15_f16384_seed_cache.pt` |
+
+To verify the width, read `training_config.feature_size` in
+`balanced80_qk_seeds3_beta15_f16384_training.json` or check that
+`checkpoint["hopfield"]["feature_indices"].numel()` equals 16,384.
+For a rerun, use its prefix consistently across all files.
+
+## Original five-update baseline
+
 This separate experiment reuses the original VAE architecture, negative ELBO,
 expert training, MNIST loaders, and Hopfield retriever. Expert VAE0 training
 remains ten epochs by default, batch size 16, with validation-best checkpoints.
@@ -248,9 +328,10 @@ and `--validation-per-digit N`. A sample-capped expert checkpoint must have
 enough images in its original splits for the requested counts. Validation images
 previously selected the expert checkpoints but never update or select Hopfield.
 
-Hopfield still uses the shared 2048-to-64 projection, all seen memories, full-batch
-optimizer steps, and the same CE plus normalized parameter-MSE loss. For memory
-deltas A, association weights alpha and one-hot targets y, the MSE numerator is
+The original balanced run uses a shared 2,048-to-64 projection, all seen
+memories, full-batch optimizer steps, and the same CE plus normalized
+parameter-MSE loss. For memory deltas A, association weights alpha and
+one-hot targets y, the MSE numerator is
 `(alpha-y) @ (A @ A.T / D) @ (alpha-y).T` per cue. The implementation uses the
 small memory Gram matrix rather than materializing a B-by-D retrieved tensor.
 Only the selected cue coordinates need caching because the original projection
@@ -342,11 +423,11 @@ Files are written under new prefixed names in existing directories.
 
 ### Separate query and key projections
 
-Pass `--projection-mode separate` to learn independent Wq and Wk. Each maps
-the same selected 2,048 coordinates into 64 association dimensions (262,144
-learned weights total by default). Queries use Wq and memory-delta keys use Wk,
-followed by the existing unit normalization and beta=20 cosine softmax. The full
-memory deltas remain the values; no value or output projection is introduced.
+Pass `--projection-mode separate` to learn independent Wq and Wk. The original
+separate-projection run mapped the same 2,048 coordinates into 64 dimensions
+with 262,144 learned weights and beta=20. The [cosine reference run](#cosine-reference-run)
+uses 16,384 coordinates and beta=15. Both normalize the projected queries and
+keys before the cosine softmax and use full memory deltas as identity values.
 
 Wq and Wk start with the same seeded values as the shared baseline but have
 independent parameter storage and Adam moments. Their gradients differ and they
