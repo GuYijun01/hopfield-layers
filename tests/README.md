@@ -8,6 +8,16 @@ at step 600 with beta=15. See the
 [matching checkpoint and caches](vae_single_image_memory/README.md#reuse-the-matching-checkpoint-and-caches)
 to reuse the saved run.
 
+## Save the best ten-digit retriever
+
+[Open the step-by-step Colab notebook](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/train_best_validation.ipynb)
+to repeat the cosine run with `--save-best-validation`. The trainer checks
+validation cue accuracy after every update with all ten experts present
+(global updates 4,801–5,400). Use `<prefix>_best_validation_checkpoint.pt`
+for inference. The regular `<prefix>_checkpoint.pt` keeps the final weights.
+See [selection and restoration](vae_single_image_memory/README.md#save-and-restore-the-best-ten-digit-retriever)
+for the command, tie rule and weight-loading code.
+
 ## Python files for cosine retrieval
 
 The entry point is `python -m tests.vae_single_image_memory.train_balanced`

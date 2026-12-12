@@ -78,6 +78,85 @@ To verify the width, read `training_config.feature_size` in
 `checkpoint["hopfield"]["feature_indices"].numel()` equals 16,384.
 For a rerun, use its prefix consistently across all files.
 
+### Save and restore the best ten-digit retriever
+
+[Open in Colab](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/train_best_validation.ipynb) or
+[view the notebook on GitHub](train_best_validation.ipynb).
+The notebook verifies the three matching inputs above, repeats training
+from the seeded projection initialization and loads the selected weights
+for inference. The ten expert VAEs, source images and cached cues stay fixed.
+
+| Stage | Global Adam updates | Eligible for selection |
+| --- | ---: | :---: |
+| Digit 0 alone | None | No |
+| Add digits 1–8, 600 updates each | 1–4,800 | No |
+| Add digit 9 and replay all ten digits | 4,801–5,400 | Yes |
+
+With `--save-best-validation`, the trainer evaluates every final-stage update
+even when `--log-every` is greater than one. Step 0 is a diagnostic. The
+highest **validation cue accuracy** across steps 1–600 wins, with the
+earliest step winning ties. Training and held-out-seed metrics are reported
+separately. The test split is reserved for evaluation after selection.
+
+For example, local step 535 corresponds to global update 5,335. The original
+run logged that score without saving the corresponding matrices. A rerun
+can select a different step, especially because the original log sampled
+every fifth update.
+
+To run from the repository root with Drive mounted, use the updated trainer
+on `heterogeneous-memory`. The notebook pins the trainer to
+[`3396e4a`](https://github.com/GuYijun01/hopfield-layers/commit/3396e4a01bc868003b55a311329e76cdde309a1b).
+Use a fresh output prefix for each run.
+
+```bash
+%%bash
+set -eu
+folder=/content/drive/MyDrive/NEURO/hopfield_experiment2
+original="$folder/balanced80_qk_seeds3_beta15_f16384"
+run="${original}_rerun_$(date -u +%Y%m%dT%H%M%S%NZ)"
+echo "$run"
+python -m tests.vae_single_image_memory.train_balanced \
+  --source "${original}_checkpoint.pt" \
+  --cue-cache "${original}_cue_cache.pt" --seed-cache "${original}_seed_cache.pt" \
+  --feature-size 16384 --seed-variants 3 --beta 15 \
+  --projection-mode separate --value-projection identity \
+  --images-per-digit 500 --validation-per-digit 100 \
+  --hopfield-steps 600 --hopfield-lr 0.0005 \
+  --lr-drop-after 300 --hopfield-lr-final 0.0003 \
+  --save-best-validation --data-dir /content/mnist-data --device cuda \
+  --output-prefix "$run"
+```
+
+| File suffix | Contents |
+| --- | --- |
+| `_best_validation_checkpoint.pt` | Inference checkpoint with the selected WQ and WK, coordinate indices, all ten expert memories, shared initialization, configuration and selection metrics. Omits the large training cue bank. |
+| `_checkpoint.pt` | Regular checkpoint after the last update, including the training cues. |
+| `_training.json` | Per-stage history and a `best_validation` record with `digits_seen`, `step`, `global_step` and the metrics for the selected update. |
+
+The flag leaves the full training schedule intact. Omitting it preserves
+the original logging and checkpoint behavior. Inference uses the file you
+load explicitly. The notebook sets `saved_prefix` automatically. If you
+used the shell cell above, set `saved_prefix` to the full path it printed.
+
+```python
+import torch
+from tests.vae_parameter_memory.hopfield import retriever_from_checkpoint
+
+# saved_prefix = "paste the full run prefix printed by the shell cell here"
+device = "cuda" if torch.cuda.is_available() else "cpu"
+best_path = f"{saved_prefix}_best_validation_checkpoint.pt"
+checkpoint = torch.load(best_path, map_location="cpu", weights_only=True)
+model = retriever_from_checkpoint(checkpoint, device).eval()
+WQ = model.query_encoder.weight.detach()
+WK = model.key_encoder.weight.detach()
+best = checkpoint["best_validation"]
+print(best["global_step"], best["validation"]["cue_accuracy"], WQ.shape, WK.shape)
+```
+
+For batch evaluation, pass that same file to
+`python -m tests.vae_single_image_memory.evaluate --checkpoint <path>`.
+The evaluation report includes the selected step and validation metrics.
+
 ## Original five-update baseline
 
 This separate experiment reuses the original VAE architecture, negative ELBO,
@@ -326,7 +405,8 @@ Defaults are **500 distinct training sources per digit (5,000 cues)** and
 90/10 split. Override `--images-per-digit N` (`0` uses every training source)
 and `--validation-per-digit N`. A sample-capped expert checkpoint must have
 enough images in its original splits for the requested counts. Validation images
-previously selected the expert checkpoints but never update or select Hopfield.
+previously selected the expert checkpoints. They supply no gradients and
+select the Hopfield checkpoint only with `--save-best-validation`.
 
 The original balanced run uses a shared 2,048-to-64 projection, all seen
 memories, full-batch optimizer steps, and the same CE plus normalized
