@@ -1,4 +1,5 @@
 import copy
+import json
 import tempfile
 import unittest
 from argparse import Namespace
@@ -15,9 +16,9 @@ from tests.vae_single_image_memory.balanced_cues import (
     PROFILE, SAMPLING, affine_transforms, augment_image, augmentation_config,
     fit_image_cue, update_indices,
 )
-from tests.vae_single_image_memory.evaluate import predict_image
+from tests.vae_single_image_memory.evaluate import predict_image, validate_checkpoint
 from tests.vae_single_image_memory.train_balanced import (
-    CompactObjective, learning_rate_schedule, run, set_learning_rate,
+    BEST_SUFFIX, CompactObjective, learning_rate_schedule, run, save_torch, set_learning_rate,
 )
 
 
@@ -246,6 +247,79 @@ class BalancedTrainingTests(unittest.TestCase):
             self.assertTrue(loaded.separate_projections)
             self.assertFalse(torch.equal(loaded.query_encoder.weight, loaded.key_encoder.weight))
             torch.testing.assert_close(trained["memories"], source_checkpoint["memories"], atol=0, rtol=0)
+
+    def test_best_validation_selects_only_trained_ten_digit_weights_and_preserves_final(self):
+        data = TensorDataset(torch.rand(200, 784), torch.arange(10).repeat_interleave(20))
+        data.targets = data.tensors[1]
+        source = {
+            "experiment": "single_image_5update_v1", "cue_representation": "parameter_delta_v1",
+            "config": {"seed": 42, "batch_size": 16, "lr": 0.001, "feature_size": 8,
+                       "association_size": 4, "data_dir": "unused", "train_limit": 20,
+                       "hopfield_steps": 4, "hopfield_lr": 0.001},
+            "parameter_count": 16, "initial_vae": {"parameters": torch.randn(16)},
+            "memories": torch.randn(10, 16), "digits": list(range(10)),
+            "hopfield": make_retriever(16, 8, 4).state_dict(),
+        }
+
+        def features(state, dataset, indices, count, coordinates, lr, device, seed):
+            return {"features": torch.randn(count, len(coordinates)), "sources": indices[:count],
+                    "seeds": torch.arange(count) + seed}
+
+        states, writes = [], []
+        metrics = CompactObjective.metrics
+
+        def scored(obj):
+            row = metrics(obj)
+            # One validation cue per digit. Earlier stages and step zero beat every eligible score.
+            if obj.hopfield.training and len(obj.targets) == len(obj.keys):
+                row["cue_accuracy"] = 1.0
+                if len(obj.keys) == 10:
+                    row["cue_accuracy"] = [1.0, 0.4, 0.8, 0.8, 0.5][len(states)]
+                    states.append(copy.deepcopy(obj.hopfield.state_dict()))
+            return row
+
+        def save(value, path):
+            if path.name.endswith(BEST_SUFFIX):
+                writes.append((len(value["digits"]), value["best_validation"]["step"]))
+            save_torch(value, path)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            torch.save(source, root / "source.pt")
+            args = Namespace(source=str(root / "source.pt"), output_prefix=str(root / "run"),
+                             backup_prefix=str(root / "backup"), images_per_digit=3, validation_per_digit=1,
+                             hopfield_steps=None, hopfield_lr=None, projection_mode="separate",
+                             save_best_validation=True, log_every=3, threads=1, device="cpu")
+            with patch("tests.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
+                 patch("tests.vae_single_image_memory.train_balanced.cache_features", side_effect=features), \
+                 patch("tests.vae_single_image_memory.train_balanced.save_torch", side_effect=save), \
+                 patch.object(CompactObjective, "metrics", scored):
+                report = run(args)
+            self.assertEqual(writes, [(10, 1), (10, 2)])
+            best_path = root / ("run" + BEST_SUFFIX)
+            best = torch.load(best_path, weights_only=True)
+            final = torch.load(root / "run_checkpoint.pt", weights_only=True)
+            self.assertEqual(best_path.read_bytes(), (root / ("backup" + BEST_SUFFIX)).read_bytes())
+            info = best["best_validation"]
+            self.assertEqual(info, report["best_validation"])
+            self.assertEqual(info, json.loads((root / "run_training.json").read_text())["best_validation"])
+            self.assertEqual((info["digits_seen"], info["step"], info["global_step"]), (10, 2, 34))
+            self.assertEqual(info["validation"]["cue_accuracy"], 0.8)
+            self.assertNotIn("cue_features", best)
+            self.assertIn("cue_features", final)
+            self.assertNotIn("best_validation", final)
+            validate_checkpoint(best)
+            restored = retriever_from_checkpoint(best, "cpu").eval()
+            for name in ("query_encoder.weight", "key_encoder.weight"):
+                torch.testing.assert_close(restored.state_dict()[name], states[2][name], rtol=0, atol=0)
+                torch.testing.assert_close(final["hopfield"][name], states[4][name], rtol=0, atol=0)
+                self.assertFalse(torch.equal(states[2][name], states[4][name]))
+            torch.testing.assert_close(restored.feature_indices, source["hopfield"]["feature_indices"])
+            torch.testing.assert_close(best["memories"], source["memories"])
+            # The new filename must not overwrite the input if a best checkpoint is reused.
+            args.source = str(best_path)
+            with self.assertRaisesRegex(ValueError, "preserve the source"):
+                run(args)
 
     def test_width_comparison_scores_each_checkpoint_on_its_paired_cache(self):
         data = TensorDataset(torch.rand(200, 784), torch.arange(10).repeat_interleave(20))

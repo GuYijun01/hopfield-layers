@@ -108,6 +108,8 @@ def run(args):
                           "Source-image reconstruction is an adaptation metric, not held-out reconstruction.",
               "accuracy": confusion.diag().sum().item() / len(rows),
               "test_images": len(rows), "confusion_matrix": confusion.tolist(), "predictions": rows}
+    if "best_validation" in checkpoint:
+        report["best_validation"] = checkpoint["best_validation"]
     report_path.write_text(json.dumps(report, indent=2) + "\n")
     return report
 

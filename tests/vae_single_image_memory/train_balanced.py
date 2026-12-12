@@ -25,6 +25,9 @@ from tests.vae_parameter_memory.hopfield import (
 from tests.vae_parameter_memory.vae import VAE, initial_vector
 
 
+BEST_SUFFIX = "_best_validation_checkpoint.pt"
+
+
 def output_file(prefix, suffix):
     path = Path(str(prefix) + suffix)
     if not path.parent.is_dir():
@@ -142,18 +145,17 @@ class CompactObjective:
 
 def run(args):
     source = Path(args.source).resolve()
+    save_best = getattr(args, "save_best_validation", False)
     checkpoint_path = output_file(args.output_prefix, "_checkpoint.pt")
-    if checkpoint_path.resolve() == source:
-        raise ValueError("Choose a new output prefix to preserve the source checkpoint")
-    if args.backup_prefix:
-        if output_file(args.backup_prefix, "_checkpoint.pt").resolve() == source:
-            raise ValueError("Backup would overwrite the source checkpoint")
-        if Path(args.backup_prefix).resolve() == Path(args.output_prefix).resolve():
-            raise ValueError("Backup prefix must differ from the local output prefix")
+    prefixes = [p for p in (args.output_prefix, args.backup_prefix) if p]
+    suffixes = ("_checkpoint.pt", BEST_SUFFIX) if save_best else ("_checkpoint.pt",)
+    destinations = [output_file(p, suffix).resolve() for p in prefixes for suffix in suffixes]
+    if source in destinations or len(set(destinations)) != len(destinations):
+        raise ValueError("Use distinct prefixes to preserve the source, local and backup checkpoints")
     torch.set_num_threads(args.threads)
     source_checkpoint = torch.load(source, map_location="cpu", weights_only=True)
     validate_checkpoint(source_checkpoint)
-    if source_checkpoint["digits"] != list(range(10)):
+    if source_checkpoint["digits"] != list(range(10)) or len(source_checkpoint["memories"]) != 10:
         raise ValueError("Requires all ten expert memories")
     config = dict(source_checkpoint["config"])
     width = getattr(args, "feature_size", None)
@@ -181,8 +183,8 @@ def run(args):
     reference_cache, reference_banks = None, None
     if reference_base_path:
         protected_paths = {source, Path(reference_base_path).resolve(), Path(reference_seed_path).resolve()}
-        for prefix in filter(None, (args.output_prefix, args.backup_prefix)):
-            for suffix in ("_checkpoint.pt", "_cue_cache.pt", "_seed_cache.pt", "_training.json"):
+        for prefix in prefixes:
+            for suffix in (*suffixes, "_cue_cache.pt", "_seed_cache.pt", "_training.json"):
                 if output_file(prefix, suffix).resolve() in protected_paths:
                     raise ValueError("Choose a new output prefix to preserve the source checkpoint and reference caches")
         reference_cache = torch.load(reference_base_path, map_location="cpu", weights_only=True)
@@ -352,9 +354,12 @@ def run(args):
               "heldout_seed_cues": len(heldout_targets) if multi_seed else 0,
               "seed_stride": SEED_STRIDE if multi_seed else None,
               "protocol": "Five independent 16-view draws from fresh permutations of one image's 80-view pool. "
-                          "Views may recur across updates. Distinct source images from the original 90/10 split; "
-                          "validation previously selected experts but never updates or selects Hopfield. "
-                           "Full-batch CE plus normalized full-parameter MSE; no test data.", "stages": []}
+                          "Views may recur across updates. Distinct source images from the original 90/10 split. "
+                          "Validation images previously selected the experts and supply no gradients. "
+                          "Full-batch CE plus normalized full-parameter MSE. No test data.", "stages": []}
+    if save_best:
+        report["protocol"] += (" Select the highest validation cue accuracy after an update in the "
+                               "ten-digit stage only. Keep the earliest tie and save final weights separately.")
     if attention_dropout:
         report["plot_title"] += f", attention dropout p={attention_dropout:g}"
         report["protocol"] += (" During training, post-softmax inverted dropout masks only the absolute"
@@ -372,8 +377,29 @@ def run(args):
                                "Blocks stay invertible by construction. Exact reversal preserves the memory mixture "
                                "and yields zero analytical Wv gradient under this objective. No auxiliary loss added.")
         report["initial_value_roundtrip"] = hopfield.value_projection.diagnostics(memories)
+
+    def inference_checkpoint(digits_seen):
+        # Both files use the evaluator's normal schema. Only the final file needs the large replay bank.
+        return {"experiment": "single_image_5update_v1", "cue_representation": "parameter_delta_v1",
+                "hopfield_cue_protocol": PROFILE, "augmentation_profile": PROFILE,
+                "augmentation_config": augmentation_config(), "cue_sampling": SAMPLING,
+                "projection_mode": projection_mode,
+                "value_projection": value_mode, "value_block_size": value_size, "value_seed": value_seed,
+                "config": {**config, "hopfield_steps": steps, "hopfield_lr": lr,
+                           "projection_mode": projection_mode,
+                           "value_projection": value_mode, "value_block_size": value_size, "value_seed": value_seed,
+                           "hopfield_lr_final": final_lr, "lr_drop_after": drop_after, "seed_variants": seed_variants},
+                "seed_variants": seed_variants,
+                "heldout_seed_offset": seed_variants * SEED_STRIDE if multi_seed else None,
+                "lr_schedule": schedule, "parameter_count": source_checkpoint["parameter_count"],
+                "initial_vae": source_checkpoint["initial_vae"], "memories": source_checkpoint["memories"],
+                "digits": list(range(digits_seen)), "source_checkpoint": str(source),
+                "hopfield": {k: v.to("cpu", copy=True) for k, v in hopfield.state_dict().items()}}
+
     hopfield.load_state_dict(fresh_state)
+    global_step = 0
     for digit in range(10):
+        select_best = save_best and digit + 1 == len(memories)
         train_mask, val_mask = targets <= digit, val_targets <= digit
         train_objective = CompactObjective(hopfield, train_features[train_mask], targets[train_mask], memories[:digit + 1], initial)
         val_objective = CompactObjective(hopfield, val_features[val_mask], val_targets[val_mask], memories[:digit + 1], initial)
@@ -405,8 +431,20 @@ def run(args):
                 optimizer.zero_grad()
                 train_objective()[0].backward()
                 optimizer.step()
-                if step % args.log_every == 0 or step == steps or step in boundaries:
+                global_step += 1
+                if select_best or step % args.log_every == 0 or step == steps or step in boundaries:
                     record(step)
+                if select_best:
+                    accuracy = history[-1]["validation"]["cue_accuracy"]
+                    best = report.get("best_validation")
+                    if best is None or accuracy > best["validation"]["cue_accuracy"]:
+                        best = {"digits_seen": digit + 1, "global_step": global_step, **history[-1]}
+                        report["best_validation"] = best
+                        snapshot = inference_checkpoint(digit + 1)
+                        snapshot["best_validation"] = best
+                        save_torch(snapshot, output_file(args.output_prefix, BEST_SUFFIX))
+                        backup(args, BEST_SUFFIX)
+                        print(f"Best validation {accuracy:.2%} at step {step} (global {global_step})", flush=True)
         else:
             record(steps)
         report["stages"].append({"digits_seen": digit + 1, "train_cues": int(train_mask.sum()),
@@ -423,27 +461,11 @@ def run(args):
                  "accuracy_change_pp": 100 * (history[-1][split]["cue_accuracy"] - frozen[split]["cue_accuracy"])}
                 for split in banks]
         output_file(args.output_prefix, "_training.json").write_text(json.dumps(report, indent=2) + "\n")
-        trained = {"experiment": "single_image_5update_v1", "cue_representation": "parameter_delta_v1",
-                   "hopfield_cue_protocol": PROFILE, "augmentation_profile": PROFILE,
-                   "augmentation_config": augmentation_config(), "cue_sampling": SAMPLING,
-                   "projection_mode": projection_mode,
-                   "value_projection": value_mode, "value_block_size": value_size, "value_seed": value_seed,
-                   "config": {**config, "hopfield_steps": steps, "hopfield_lr": lr,
-                              "projection_mode": projection_mode,
-                              "value_projection": value_mode, "value_block_size": value_size, "value_seed": value_seed,
-                              "hopfield_lr_final": final_lr, "lr_drop_after": drop_after,
-                              "seed_variants": seed_variants},
-                   "seed_variants": seed_variants,
-                   "heldout_seed_offset": seed_variants * SEED_STRIDE if multi_seed else None,
-                   "lr_schedule": schedule,
-                   "parameter_count": source_checkpoint["parameter_count"],
-                   "initial_vae": source_checkpoint["initial_vae"], "memories": source_checkpoint["memories"],
-                   "digits": list(range(digit + 1)), "source_checkpoint": str(source),
-                   "hopfield": {k: v.detach().cpu() for k, v in hopfield.state_dict().items()},
-                   "cue_features": train_features[train_mask].detach().cpu(),
-                   "targets": targets[train_mask].cpu(),
-                   "cue_source_indices": banks["train"]["sources"][train_mask.cpu()],
-                   "cue_seeds": banks["train"]["seeds"][train_mask.cpu()]}
+        trained = inference_checkpoint(digit + 1)
+        trained.update({"cue_features": train_features[train_mask].detach().cpu(),
+                        "targets": targets[train_mask].cpu(),
+                        "cue_source_indices": banks["train"]["sources"][train_mask.cpu()],
+                        "cue_seeds": banks["train"]["seeds"][train_mask.cpu()]})
         save_torch(trained, checkpoint_path)
         backup(args, "_checkpoint.pt")
         backup(args, "_training.json")
@@ -459,6 +481,9 @@ def parse_args():
     parser.add_argument("--source", required=True, help="Existing ten-expert checkpoint, baseline or augmented")
     parser.add_argument("--output-prefix", default="balanced80", help="File prefix in an existing directory")
     parser.add_argument("--backup-prefix", help="Optional file prefix in an existing Drive directory")
+    parser.add_argument("--save-best-validation", action="store_true",
+                        help="Score each update of the ten-digit stage and save the earliest model with "
+                             "maximum validation cue accuracy to <prefix>_best_validation_checkpoint.pt")
     parser.add_argument("--cue-cache", help="Reuse an existing cue cache under a new output prefix")
     parser.add_argument("--feature-size", type=int, help="Width of the new cue/key coordinate grid")
     parser.add_argument("--reference-cue-cache", help="Original cue cache for a paired width comparison")

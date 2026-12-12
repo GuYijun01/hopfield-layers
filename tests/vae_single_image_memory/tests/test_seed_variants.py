@@ -8,11 +8,12 @@ from unittest.mock import patch
 import torch
 from torch.utils.data import TensorDataset
 
-from tests.vae_parameter_memory.hopfield import make_retriever
+from tests.vae_parameter_memory.hopfield import make_retriever, retriever_from_checkpoint
+from tests.vae_parameter_memory.vae import initial_vector
 from tests.vae_single_image_memory.seed_variants import (
     SEED_STRIDE, assemble_cue_banks, prepare_seed_variants,
 )
-from tests.vae_single_image_memory.train_balanced import run
+from tests.vae_single_image_memory.train_balanced import BEST_SUFFIX, CompactObjective, run
 
 
 class SeedVariantTests(unittest.TestCase):
@@ -92,6 +93,8 @@ class SeedVariantTests(unittest.TestCase):
                  patch("tests.vae_single_image_memory.seed_variants.features_for_sources", side_effect=extra_features):
                 report = run(args)
             trained = torch.load(prefix + "_checkpoint.pt", weights_only=True)
+            self.assertNotIn("best_validation", report)
+            self.assertFalse(Path(prefix + BEST_SUFFIX).exists())
             base = torch.load(prefix + "_cue_cache.pt", weights_only=True)
             seed_cache = torch.load(prefix + "_seed_cache.pt", weights_only=True)
             self.assertEqual(report["training_images"], 30)
@@ -127,6 +130,7 @@ class SeedVariantTests(unittest.TestCase):
             for row in seed_cache["digits"]:
                 row["roles"]["heldout_seed"]["features"].mul_(-1000)
             torch.save(seed_cache, prefix + "_seed_cache.pt")
+            args.save_best_validation = True
             with patch("tests.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
                  patch("tests.vae_single_image_memory.train_balanced.cache_features") as regenerate_base, \
                  patch("tests.vae_single_image_memory.seed_variants.features_for_sources") as regenerate_extra:
@@ -138,3 +142,13 @@ class SeedVariantTests(unittest.TestCase):
                 torch.testing.assert_close(weights, repeated_weights[name], atol=0, rtol=0)
             self.assertEqual(report["stages"][-1]["history"][-1]["train"],
                              repeated["stages"][-1]["history"][-1]["train"])
+            history = repeated["stages"][-1]["history"]
+            self.assertEqual([row["step"] for row in history], list(range(7)))
+            best_row = max(history[1:], key=lambda row: row["validation"]["cue_accuracy"])
+            best = torch.load(prefix + BEST_SUFFIX, weights_only=True)
+            self.assertEqual(best["best_validation"]["step"], best_row["step"])
+            restored = retriever_from_checkpoint(best, "cpu").eval()
+            val = assembled["validation"]
+            actual = CompactObjective(restored, val["features"], val["targets"],
+                                      best["memories"], initial_vector(best["initial_vae"])).metrics()
+            self.assertEqual(actual, best_row["validation"])
