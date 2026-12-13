@@ -78,6 +78,43 @@ To verify the width, read `training_config.feature_size` in
 `checkpoint["hopfield"]["feature_indices"].numel()` equals 16,384.
 For a rerun, use its prefix consistently across all files.
 
+### Compare one and five training seeds
+
+[Open in Colab](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/compare_one_five_seeds.ipynb)
+or [view the notebook](compare_one_five_seeds.ipynb). Use a fresh GPU
+runtime and run the cells in order. The notebook looks in
+`MyDrive/NEURO/hopfield_experiment2` for two inputs.
+
+- `balanced80_qk_seeds3_beta15_f16384_cue_cache.pt` contains the original
+  training cues and the 1,000 fixed validation cues.
+- `balanced80_qk_seeds3_beta15_f16384_rerun_*_best_validation_checkpoint.pt`
+  supplies the ten frozen experts, shared VAE initialization, coordinate
+  indices and selected three-seed model at global update 5,332. The notebook
+  recomputes its validation accuracy for comparison.
+
+The first run trains on 5,000 cues and the second on 25,000 cues from the
+same 5,000 training images. Both start with fresh, identically seeded query
+and key projections. Both use 16,384 coordinates, 64-dimensional separate
+projections, identity values, beta 15 and the same two-rate Adam schedule.
+Each run selects its [best ten-digit checkpoint](#save-and-restore-the-best-ten-digit-retriever)
+on global updates 4,801–5,400. The notebook checks the actual training
+image IDs and seed assignments, verifies identical validation data and
+reloads both selected models to reproduce their scores.
+
+The original expanded three-seed cache is left untouched. The five-seed
+run generates a fresh cache locally. Its fourth realization enters
+training and the sixth is held out. The one-seed run has no held-out
+seed. The comparison uses validation accuracy, with no test evaluation.
+In each JSON report, the top-level `seed_variants` gives the actual training
+count. The nested `training_config.seed_variants` retains the source
+checkpoint's value of 3.
+
+Steps 4b and 5b export each run separately, so an upload can be retried
+without training again. Allow about 2.1 GB in Drive for both sets of
+checkpoints and reports. Saving the optional five-seed cache adds about
+1.64 GB. Step 6 saves a summary CSV, a per-digit CSV and a validation
+plot with the same unique comparison name.
+
 ### Save and restore the best ten-digit retriever
 
 [Open in Colab](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/train_best_validation.ipynb) or

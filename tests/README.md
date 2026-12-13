@@ -8,6 +8,13 @@ at step 600 with beta=15. See the
 [matching checkpoint and caches](vae_single_image_memory/README.md#reuse-the-matching-checkpoint-and-caches)
 to reuse the saved run.
 
+## Compare one and five training seeds
+
+[Open the comparison in Colab](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/compare_one_five_seeds.ipynb)
+to train with one and then five cue seeds per image. The notebook verifies
+the saved three-seed reference and scores every model on the same 1,000
+validation cues. See the [input files and outputs](vae_single_image_memory/README.md#compare-one-and-five-training-seeds).
+
 ## Save the best ten-digit retriever
 
 [Open the step-by-step Colab notebook](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/train_best_validation.ipynb)
