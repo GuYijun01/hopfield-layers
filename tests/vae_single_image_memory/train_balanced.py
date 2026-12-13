@@ -6,11 +6,13 @@ reused; selected cue coordinates and a small memory Gram matrix bound memory.
 """
 import argparse
 import copy
+import filecmp
 import hashlib
 import json
 import math
 from pathlib import Path
 import shutil
+import tempfile
 
 import torch
 from torch.nn import functional as F
@@ -46,9 +48,70 @@ def save_torch(value, path):
         temporary.unlink(missing_ok=True)
 
 
+def copy_backup(src, dst):
+    # Drive may reject reopening a large, still-syncing file for truncation.
+    # Stage a fresh file in the destination directory and keep the last good
+    # backup intact until the entire copy has been closed successfully.
+    temp = tempfile.NamedTemporaryFile(dir=dst.parent, suffix=".tmp", delete=False)
+    try:
+        with temp, src.open("rb") as reader:
+            shutil.copyfileobj(reader, temp, length=8 * 1024 * 1024)
+        Path(temp.name).replace(dst)
+    finally:
+        Path(temp.name).unlink(missing_ok=True)
+
+
 def backup(args, suffix):
     if args.backup_prefix:
-        shutil.copyfile(output_file(args.output_prefix, suffix), output_file(args.backup_prefix, suffix))
+        copy_backup(output_file(args.output_prefix, suffix), output_file(args.backup_prefix, suffix))
+
+
+def export_completed_run(local_prefix, saved_prefix):
+    """Export the two checkpoints and report once. A failed upload can be retried independently."""
+    report = json.loads(output_file(local_prefix, "_training.json").read_text())
+    if len(report["stages"]) != 10 or report.get("best_validation", {}).get("digits_seen") != 10:
+        raise ValueError("Expected a completed ten-digit run with best-validation selection")
+    for suffix in (BEST_SUFFIX, "_training.json", "_checkpoint.pt"):
+        src, dst = output_file(local_prefix, suffix), output_file(saved_prefix, suffix)
+        if dst.exists():
+            if not filecmp.cmp(src, dst, shallow=False):
+                raise FileExistsError(f"Choose a new export prefix to preserve {dst}")
+            continue
+        copy_backup(src, dst)
+        print(f"Saved {dst}", flush=True)
+
+
+def restore_completed_stage(prefix, expected, train_bank, hopfield, report):
+    """Restore a complete pre-selection stage. Each new stage creates a fresh Adam."""
+    state = torch.load(output_file(prefix, "_checkpoint.pt"), map_location="cpu", weights_only=True)
+    previous = json.loads(output_file(prefix, "_training.json").read_text())
+    validate_checkpoint(state)
+    stages = previous["stages"]
+    completed = len(stages)
+    steps = expected["config"]["hopfield_steps"]
+    if (not 1 <= completed < 10 or state["digits"] != list(range(completed))
+            or any(stage["digits_seen"] != digit or stage["steps"] != steps
+                   or stage["history"][-1]["step"] != steps for digit, stage in enumerate(stages, 1))):
+        raise ValueError("Resume needs a matching checkpoint and report from a completed stage 1–9")
+    if (state["config"] != expected["config"] or previous["lr_schedule"] != report["lr_schedule"]
+            or previous["training_config"] != report["training_config"]
+            or previous["config"]["device"] != report["config"]["device"]):
+        raise ValueError("Resume must use the same training configuration, schedule and device")
+    if (not torch.equal(state["memories"], expected["memories"])
+            or not torch.equal(initial_vector(state["initial_vae"]), initial_vector(expected["initial_vae"]))
+            or not torch.equal(state["hopfield"]["feature_indices"], expected["hopfield"]["feature_indices"])):
+        raise ValueError("Resume expert bank, VAE initialization or coordinates differ")
+    # assemble_cue_banks puts all realizations of each digit together in digit order.
+    rows = int((train_bank["targets"] < completed).sum())
+    for saved, field in (("cue_features", "features"), ("targets", "targets"),
+                         ("cue_source_indices", "sources"), ("cue_seeds", "seeds")):
+        if not torch.equal(state[saved], train_bank[field][:rows]):
+            raise ValueError(f"Resume training {field} differ from the selected cache")
+    hopfield.load_state_dict(state["hopfield"])
+    report["stages"] = stages
+    report["resumed_from"] = {"prefix": str(prefix), "digits_seen": completed,
+                              "global_step": (completed - 1) * steps}
+    return completed
 
 
 def learning_rate_schedule(steps, initial_lr, drop_after=None, final_lr=None):
@@ -146,12 +209,18 @@ class CompactObjective:
 def run(args):
     source = Path(args.source).resolve()
     save_best = getattr(args, "save_best_validation", False)
+    resume_prefix = getattr(args, "resume_prefix", None)
     checkpoint_path = output_file(args.output_prefix, "_checkpoint.pt")
     prefixes = [p for p in (args.output_prefix, args.backup_prefix) if p]
     suffixes = ("_checkpoint.pt", BEST_SUFFIX) if save_best else ("_checkpoint.pt",)
     destinations = [output_file(p, suffix).resolve() for p in prefixes for suffix in suffixes]
     if source in destinations or len(set(destinations)) != len(destinations):
         raise ValueError("Use distinct prefixes to preserve the source, local and backup checkpoints")
+    if resume_prefix:
+        if output_file(resume_prefix, "_checkpoint.pt").resolve() in destinations:
+            raise ValueError("Choose a fresh output prefix to preserve the interrupted run")
+        if getattr(args, "attention_dropout", 0.0):
+            raise ValueError("Stage recovery requires deterministic training because RNG state was not saved")
     torch.set_num_threads(args.threads)
     source_checkpoint = torch.load(source, map_location="cpu", weights_only=True)
     validate_checkpoint(source_checkpoint)
@@ -397,8 +466,13 @@ def run(args):
                 "hopfield": {k: v.to("cpu", copy=True) for k, v in hopfield.state_dict().items()}}
 
     hopfield.load_state_dict(fresh_state)
-    global_step = 0
-    for digit in range(10):
+    completed, global_step = 0, 0
+    if resume_prefix:
+        completed = restore_completed_stage(resume_prefix, inference_checkpoint(10), banks["train"], hopfield, report)
+        global_step = report["resumed_from"]["global_step"]
+        print(f"Restored stage {completed}. Starting stage {completed + 1} at global update {global_step + 1}",
+              flush=True)
+    for digit in range(completed, 10):
         select_best = save_best and digit + 1 == len(memories)
         train_mask, val_mask = targets <= digit, val_targets <= digit
         train_objective = CompactObjective(hopfield, train_features[train_mask], targets[train_mask], memories[:digit + 1], initial)
@@ -481,6 +555,8 @@ def parse_args():
     parser.add_argument("--source", required=True, help="Existing ten-expert checkpoint, baseline or augmented")
     parser.add_argument("--output-prefix", default="balanced80", help="File prefix in an existing directory")
     parser.add_argument("--backup-prefix", help="Optional file prefix in an existing Drive directory")
+    parser.add_argument("--resume-prefix", help="Resume after a completed stage 1–9 using its local "
+                        "_checkpoint.pt and _training.json. Use a fresh output prefix.")
     parser.add_argument("--save-best-validation", action="store_true",
                         help="Score each update of the ten-digit stage and save the earliest model with "
                              "maximum validation cue accuracy to <prefix>_best_validation_checkpoint.pt")
