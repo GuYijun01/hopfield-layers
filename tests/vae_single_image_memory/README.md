@@ -115,6 +115,21 @@ checkpoints and reports. Saving the optional five-seed cache adds about
 1.64 GB. Step 6 saves a summary CSV, a per-digit CSV and a validation
 plot with the same unique comparison name.
 
+### Investigate one-seed training instability
+
+[Open the diagnostic in Colab](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/diagnose_one_seed.ipynb)
+after exporting the one-seed run. Steps 1–4 read the report, selected and
+final checkpoints and the original cue cache. They show when each loss
+component changed, reproduce the recorded accuracies, count errors by
+digit and compare the selected and final query and key projections.
+Swapping projections is a diagnostic because the two matrices train together.
+
+Optional Step 5 replays the projection updates from initialization using
+the cached cues. It copies both the weights and Adam state after final-stage
+update 550 and compares rates of 0.0003 and 0.0001 for the last 50 updates.
+Check the control against the original trajectory before interpreting
+the comparison. No test data is used and no checkpoints are changed.
+
 ### Save and restore the best ten-digit retriever
 
 [Open in Colab](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/train_best_validation.ipynb) or
