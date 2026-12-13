@@ -16,7 +16,9 @@ validation cue accuracy after every update with all ten experts present
 (global updates 4,801–5,400). Use `<prefix>_best_validation_checkpoint.pt`
 for inference. The regular `<prefix>_checkpoint.pt` keeps the final weights.
 See [selection and restoration](vae_single_image_memory/README.md#save-and-restore-the-best-ten-digit-retriever)
-for the command, tie rule and weight-loading code.
+for the command, tie rule and weight-loading code. Step 3a trains locally
+and Step 3b exports the results to Drive once. For an interrupted backup,
+see [recover a completed stage](vae_single_image_memory/README.md#recover-a-completed-stage).
 
 ## Python files for cosine retrieval
 

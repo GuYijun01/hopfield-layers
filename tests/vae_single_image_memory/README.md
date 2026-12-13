@@ -105,15 +105,19 @@ every fifth update.
 
 To run from the repository root with Drive mounted, use the updated trainer
 on `heterogeneous-memory`. The notebook pins the trainer to
-[`3396e4a`](https://github.com/GuYijun01/hopfield-layers/commit/3396e4a01bc868003b55a311329e76cdde309a1b).
-Use a fresh output prefix for each run.
+[`f96255d`](https://github.com/GuYijun01/hopfield-layers/commit/f96255dbdfe6ae4050289d9aadebe1b1f35b89e3).
+Use a fresh local output prefix for each run. **Step 3a** trains on the
+Colab machine, then **Step 3b** exports the selected checkpoint, report and
+final checkpoint to Drive once. Keep the runtime connected until the export
+finishes. If an upload fails, retry Step 3b alone. The export skips identical
+files and preserves conflicting files. The two original caches stay in place.
 
 ```bash
 %%bash
 set -eu
 folder=/content/drive/MyDrive/NEURO/hopfield_experiment2
 original="$folder/balanced80_qk_seeds3_beta15_f16384"
-run="${original}_rerun_$(date -u +%Y%m%dT%H%M%S%NZ)"
+run="$(mktemp -d)/balanced80_qk_seeds3_beta15_f16384_rerun_$(date -u +%Y%m%dT%H%M%S%NZ)"
 echo "$run"
 python -m tests.vae_single_image_memory.train_balanced \
   --source "${original}_checkpoint.pt" \
@@ -133,16 +137,26 @@ python -m tests.vae_single_image_memory.train_balanced \
 | `_checkpoint.pt` | Regular checkpoint after the last update, including the training cues. |
 | `_training.json` | Per-stage history and a `best_validation` record with `digits_seen`, `step`, `global_step` and the metrics for the selected update. |
 
+If using the shell cell above, export the results in a separate Python cell.
+The notebook already handles this in Step 3b.
+
+```python
+from pathlib import Path
+from tests.vae_single_image_memory.train_balanced import export_completed_run
+
+local_prefix = Path("paste the full local prefix printed by the shell cell here")
+saved_prefix = Path("/content/drive/MyDrive/NEURO/hopfield_experiment2") / local_prefix.name
+export_completed_run(local_prefix, saved_prefix)
+```
+
 The flag leaves the full training schedule intact. Omitting it preserves
 the original logging and checkpoint behavior. Inference uses the file you
-load explicitly. The notebook sets `saved_prefix` automatically. If you
-used the shell cell above, set `saved_prefix` to the full path it printed.
+load explicitly. Both the notebook and the export cell set `saved_prefix`.
 
 ```python
 import torch
 from tests.vae_parameter_memory.hopfield import retriever_from_checkpoint
 
-# saved_prefix = "paste the full run prefix printed by the shell cell here"
 device = "cuda" if torch.cuda.is_available() else "cpu"
 best_path = f"{saved_prefix}_best_validation_checkpoint.pt"
 checkpoint = torch.load(best_path, map_location="cpu", weights_only=True)
@@ -156,6 +170,57 @@ print(best["global_step"], best["validation"]["cue_accuracy"], WQ.shape, WK.shap
 For batch evaluation, pass that same file to
 `python -m tests.vae_single_image_memory.evaluate --checkpoint <path>`.
 The evaluation report includes the selected step and validation metrics.
+
+### Recover a completed stage
+
+The trainer writes the local report and checkpoint before backing up a
+stage. If an older Colab run stopped in `backup()` with Drive error 95, keep
+the runtime connected. Use the matching local `_checkpoint.pt` and
+`_training.json` from the same prefix. Drive may still have the preceding
+stage or an incomplete file.
+
+In the current notebook, set `resume_prefix` in Step 3a to the interrupted
+local prefix. The equivalent CLI option is `--resume-prefix`. Recovery accepts
+completed stages 1–9 and requires a new output prefix. The trainer checks
+the settings, expert bank, coordinate indices and training cues before
+loading the projection weights. Each stage starts a fresh Adam optimizer.
+After stage 5 the next stage is 6, adding digit 5 at global update 2,401.
+Selection still starts at global update 4,801.
+
+**For the original notebook pinned to `3396e4a`**, insert these two cells
+after the failed Step 3 in the same runtime. They use the variables and
+temporary checkout created by that notebook. The first loads the updated
+trainer, reads the interrupted settings and continues training locally.
+
+```python
+from argparse import Namespace
+from importlib import reload
+
+rev = "f96255dbdfe6ae4050289d9aadebe1b1f35b89e3"
+subprocess.run(["git", "fetch", "-q", "--depth=1", url, rev], cwd=repo, check=True)
+subprocess.run(["git", "checkout", "-q", "--detach", rev], cwd=repo, check=True)
+trainer = reload(trainer)
+
+cfg = json.loads(Path(f"{local_prefix}_training.json").read_text())["config"]
+run_name = local_prefix.name + "_recovered"
+recovered = root / run_name
+cfg.update(resume_prefix=str(local_prefix), output_prefix=str(recovered), backup_prefix=None)
+report = trainer.run(Namespace(**cfg))
+```
+
+Run the second cell to export. If the upload fails, retry only this cell.
+Continue with Step 4 in the original notebook after the export succeeds.
+
+```python
+saved_prefix = folder / run_name
+trainer.export_completed_run(recovered, saved_prefix)
+print("Run name", run_name)
+```
+
+If the runtime has reset and no matching intermediate files remain, use the
+[updated Colab notebook](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/train_best_validation.ipynb)
+with the three original 16,384-coordinate inputs. Leave `resume_prefix`
+unset to repeat training from the seeded initialization.
 
 ## Original five-update baseline
 
