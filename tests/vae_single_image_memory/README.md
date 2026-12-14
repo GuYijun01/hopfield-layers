@@ -115,6 +115,44 @@ checkpoints and reports. Saving the optional five-seed cache adds about
 1.64 GB. Step 6 saves a summary CSV, a per-digit CSV and a validation
 plot with the same unique comparison name.
 
+### Compare one and three cue seeds from fresh projections
+
+[Open the paired comparison in Colab](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/mnist-paired-seeds/tests/vae_single_image_memory/compare_one_three_seeds.ipynb)
+or [view the notebook](compare_one_three_seeds.ipynb). Use a fresh GPU runtime.
+The notebook reads the original `balanced80_qk_seeds3_beta15_f16384`
+checkpoint, base cue cache and three-seed cache in
+`MyDrive/NEURO/hopfield_experiment2`. It keeps the experts, VAE initialization,
+coordinate order, 5,000 training images and 1,000 validation cues fixed.
+Both conditions train fresh query and key projections. Each image's first
+cue is shared. The three-seed model also trains on two additional cues.
+The fourth cue per training image is a common held-out diagnostic.
+
+Steps 1–4 run and summarize one matched pair with projection seed 42.
+Optional Step 5 adds two pairs with projection seeds 43 and 44.
+Compare the paired differences across all initializations. Validation
+accuracy at the selected step measures performance. The largest decline
+from an earlier high in steps 550–600 measures late instability, including
+dips followed by recovery. Both runs have 5,400 full-batch updates.
+The three-seed condition processes three times as many cues per update.
+
+Two optional arguments in `train_balanced.py` support this comparison.
+
+- `--projection-seed 42` controls the fresh Hopfield initialization. The
+  default uses the original data seed. The data split and cue recipes keep
+  their original seed. The report records a SHA-256 digest of the initial weights.
+- `--save-replay-step 550` saves the ten-digit model, Adam state and Torch
+  random states at global update 5,350 in `_replay_step550.pt`. The notebook
+  replays updates 551–600 and checks the final weights and metrics against
+  the corresponding new run. This check cannot recover the optimizer state
+  of earlier experiments.
+
+Each completed run exports selected and final inference checkpoints,
+the replay file and a report pointing to the files. The large training
+cues stay in the original caches. Keep the printed study ID for
+`resume_id` after a disconnect. Use the same GPU type and software versions.
+The summary and history CSVs contain the results needed for comparison.
+The notebook never evaluates the official test set.
+
 ### Investigate one-seed training instability
 
 [Open the diagnostic in Colab](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/diagnose_one_seed.ipynb)
