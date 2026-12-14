@@ -67,11 +67,13 @@ def backup(args, suffix):
 
 
 def export_completed_run(local_prefix, saved_prefix):
-    """Export the two checkpoints and report once. A failed upload can be retried independently."""
+    """Export checkpoints and report once. A failed upload can be retried independently."""
     report = json.loads(output_file(local_prefix, "_training.json").read_text())
     if len(report["stages"]) != 10 or report.get("best_validation", {}).get("digits_seen") != 10:
         raise ValueError("Expected a completed ten-digit run with best-validation selection")
-    for suffix in (BEST_SUFFIX, "_training.json", "_checkpoint.pt"):
+    replay_step = report.get("config", {}).get("save_replay_step")
+    extra = [f"_replay_step{replay_step}.pt"] if replay_step else []
+    for suffix in (BEST_SUFFIX, *extra, "_training.json", "_checkpoint.pt"):
         src, dst = output_file(local_prefix, suffix), output_file(saved_prefix, suffix)
         if dst.exists():
             if not filecmp.cmp(src, dst, shallow=False):
@@ -209,10 +211,13 @@ class CompactObjective:
 def run(args):
     source = Path(args.source).resolve()
     save_best = getattr(args, "save_best_validation", False)
+    replay_step = getattr(args, "save_replay_step", None)
     resume_prefix = getattr(args, "resume_prefix", None)
     checkpoint_path = output_file(args.output_prefix, "_checkpoint.pt")
     prefixes = [p for p in (args.output_prefix, args.backup_prefix) if p]
     suffixes = ("_checkpoint.pt", BEST_SUFFIX) if save_best else ("_checkpoint.pt",)
+    if replay_step is not None:
+        suffixes += (f"_replay_step{replay_step}.pt",)
     destinations = [output_file(p, suffix).resolve() for p in prefixes for suffix in suffixes]
     if source in destinations or len(set(destinations)) != len(destinations):
         raise ValueError("Use distinct prefixes to preserve the source, local and backup checkpoints")
@@ -243,6 +248,13 @@ def run(args):
     attention_dropout = getattr(args, "attention_dropout", 0.0)
     config["attention_dropout"] = attention_dropout
     seed = config["seed"]
+    # The data seed defines the cached examples. Vary only the new retriever's initialization.
+    projection_seed = getattr(args, "projection_seed", None)
+    config.pop("projection_seed", None)
+    if projection_seed is None:
+        projection_seed = seed
+    else:
+        config["projection_seed"] = projection_seed
     seed_variants = getattr(args, "seed_variants", 1)
     multi_seed = seed_variants > 1
     reference_base_path, reference_seed_path = (getattr(args, name, None) for name in (
@@ -276,6 +288,8 @@ def run(args):
     value_size = getattr(args, "value_block_size", None) or source_value["value_block_size"]
     value_seed = source_value["value_seed"]
     steps = args.hopfield_steps or config["hopfield_steps"]
+    if replay_step is not None and not 1 <= replay_step < steps:
+        raise ValueError("Replay step must be a positive update before the final update")
     lr = args.hopfield_lr or config["hopfield_lr"]
     drop_after, final_lr = getattr(args, "lr_drop_after", None), getattr(args, "hopfield_lr_final", None)
     if multi_seed and drop_after is None and final_lr is None:
@@ -283,7 +297,7 @@ def run(args):
     schedule = learning_rate_schedule(steps, lr, drop_after, final_lr)
     boundaries = {phase["start_step"] for phase in schedule[1:]} | {phase["end_step"] for phase in schedule[:-1]}
     print("Learning-rate schedule per trained stage: " + json.dumps(schedule), flush=True)
-    torch.manual_seed(seed)
+    torch.manual_seed(projection_seed)
     VAE()  # Preserve the original projection initialization sequence.
     hopfield = make_retriever(source_checkpoint["parameter_count"], config["feature_size"],
                               config["association_size"], beta=beta, projection_mode=projection_mode,
@@ -294,6 +308,10 @@ def run(args):
         if saved_indices.shape != hopfield.feature_indices.shape:
             raise ValueError("Source feature indices do not match the configured feature width")
         hopfield.feature_indices.copy_(saved_indices)
+    fingerprint = hashlib.sha256()
+    for name, parameter in hopfield.named_parameters():
+        fingerprint.update(name.encode())
+        fingerprint.update(parameter.detach().contiguous().numpy().tobytes())
     hopfield.to(args.device)
     print(f"Projection mode: {projection_mode}; trainable weights: "
           f"{sum(p.numel() for p in hopfield.parameters())}", flush=True)
@@ -407,6 +425,7 @@ def run(args):
     comparing_widths = reference_banks is not None
     del reference_banks, reference_cache
     report = {"source_checkpoint": str(source), "config": vars(args), "training_config": config,
+              "projection_seed": projection_seed, "initial_projection_sha256": fingerprint.hexdigest(),
               "lr_schedule": schedule,
               "projection_mode": projection_mode,
               "value_projection": value_mode, "value_block_size": value_size, "value_seed": value_seed,
@@ -506,6 +525,18 @@ def run(args):
                 train_objective()[0].backward()
                 optimizer.step()
                 global_step += 1
+                if digit + 1 == len(memories) and step == replay_step:
+                    # Save now, before Adam mutates its moments again. Cues stay in the original caches.
+                    snapshot = inference_checkpoint(digit + 1)
+                    snapshot.update(step=step, global_step=global_step, optimizer=optimizer.state_dict(),
+                                    projection_seed=projection_seed, cue_signature=signature,
+                                    torch_rng_state=torch.get_rng_state())
+                    if memories.is_cuda:
+                        snapshot["cuda_rng_state"] = torch.cuda.get_rng_state(memories.device)
+                    suffix = f"_replay_step{step}.pt"
+                    save_torch(snapshot, output_file(args.output_prefix, suffix))
+                    backup(args, suffix)
+                    del snapshot
                 if select_best or step % args.log_every == 0 or step == steps or step in boundaries:
                     record(step)
                 if select_best:
@@ -560,6 +591,10 @@ def parse_args():
     parser.add_argument("--save-best-validation", action="store_true",
                         help="Score each update of the ten-digit stage and save the earliest model with "
                              "maximum validation cue accuracy to <prefix>_best_validation_checkpoint.pt")
+    parser.add_argument("--projection-seed", type=int, help="Seed for fresh Hopfield weights only. "
+                        "Defaults to the data seed stored in the source checkpoint.")
+    parser.add_argument("--save-replay-step", type=int, help="Save a ten-digit model and Adam state "
+                        "after this update as <prefix>_replay_stepN.pt for controlled replay.")
     parser.add_argument("--cue-cache", help="Reuse an existing cue cache under a new output prefix")
     parser.add_argument("--feature-size", type=int, help="Width of the new cue/key coordinate grid")
     parser.add_argument("--reference-cue-cache", help="Original cue cache for a paired width comparison")
