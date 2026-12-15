@@ -153,6 +153,33 @@ cues stay in the original caches. Keep the printed study ID for
 The summary and history CSVs contain the results needed for comparison.
 The notebook never evaluates the official test set.
 
+### Compare two cue seeds with the saved three-seed model
+
+[Open the two-versus-three comparison in Colab](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/mnist-paired-seeds/tests/vae_single_image_memory/compare_two_three_seeds.ipynb)
+or [view the notebook](compare_two_three_seeds.ipynb). Use a fresh T4 GPU
+runtime and run all cells. This follow-up trains **only two seeds**, with
+fresh query and key weights at projection initialization 42. It checks
+the starting weights against the saved three-seed run before training.
+The default finds the latest matching `balanced80_1vs3_*_init42_seeds3_training.json`
+at global update 5,332. To select a specific three-seed run, enter its
+previous study ID in Step 1. The three-seed model stays unchanged.
+
+The first two cached realizations give 10,000 training cues from the same
+5,000 images. The trainer uses realization 3 for its built-in two-seed
+diagnostic. The three-seed model trained on that realization, so the
+comparison independently scores **both** selected checkpoints on realization
+4. Selection uses the same separate 1,000 validation images as before.
+Both models have the same 5,400 updates. Each two-seed update processes
+one third fewer training cues. Actual elapsed time also depends on I/O
+and validation.
+
+Step 3b saves the two-seed weights, replay state and report under a
+separate `balanced80_2vs3` prefix. A completed study can be reopened without
+training again. Step 4 exports summary and history CSVs, shows the paired
+validation errors and compares late declines over steps 550–600. The
+adjustable 0.5 percentage point tolerance is a practical decision rule
+for this initialization. It does not establish statistical equivalence.
+
 ### Investigate one-seed training instability
 
 [Open the diagnostic in Colab](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/diagnose_one_seed.ipynb)
