@@ -80,6 +80,10 @@ For a rerun, use its prefix consistently across all files.
 
 ### Compare one and five training seeds
 
+**Historical comparison.** Five seeds are retired. Follow the
+[current MNIST seed policy](../README.md#current-mnist-seed-policy) for
+new runs with projection initialization 42 and two or three cue seeds per image.
+
 [Open in Colab](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/compare_one_five_seeds.ipynb)
 or [view the notebook](compare_one_five_seeds.ipynb). Use a fresh GPU
 runtime and run the cells in order. The notebook looks in

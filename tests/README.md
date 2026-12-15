@@ -8,10 +8,30 @@ at step 600 with beta=15. See the
 [matching checkpoint and caches](vae_single_image_memory/README.md#reuse-the-matching-checkpoint-and-caches)
 to reuse the saved run.
 
+## Current MNIST seed policy
+
+Use **42** to initialize the Hopfield query and key projections in future
+experiments. Keep both selected checkpoints. The cue seed count below is
+the number of cue realizations per training image.
+
+| Cue seeds per image | Use | Selected global step | Best validation | Final validation |
+| ---: | --- | ---: | ---: | ---: |
+| 2 | Screen ideas quickly | 5,061 | 87.10% | 86.70% |
+| 3 | Benchmark and confirm improvements | 5,332 | 88.70% | 88.30% |
+
+The [paired comparison](https://github.com/GuYijun01/hopfield-layers/blob/mnist-paired-seeds/tests/vae_single_image_memory/compare_two_three_seeds.ipynb)
+used the same 5,000 training images and 1,000 validation cues. Two seeds
+reduce the training cues per update from 15,000 to 10,000. Three seeds
+correctly classified 16 more validation images at the selected checkpoints.
+
+**Retire the five-seed model from future runs.** Its best validation
+accuracy was 89.20%, a gain of only 0.50 percentage points over three
+seeds for 10,000 additional training cues per full ten-digit update.
+
 ## Compare one and five training seeds
 
-[Open the comparison in Colab](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/compare_one_five_seeds.ipynb)
-to train with one and then five cue seeds per image. The notebook verifies
+[Open the historical comparison in Colab](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/compare_one_five_seeds.ipynb)
+to reproduce the earlier one- and five-seed runs. The notebook verifies
 the saved three-seed reference and scores every model on the same 1,000
 validation cues. See the [input files and outputs](vae_single_image_memory/README.md#compare-one-and-five-training-seeds).
 
