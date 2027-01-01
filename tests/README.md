@@ -16,13 +16,13 @@ the number of cue realizations per training image.
 
 | Cue seeds per image | Use | Selected global step | Best validation | Final validation |
 | ---: | --- | ---: | ---: | ---: |
-| 2 | Screen ideas quickly | 5,061 | 87.10% | 86.70% |
-| 3 | Benchmark and confirm improvements | 5,332 | 88.70% | 88.30% |
+| 2 | [Test with λ = 0.01](vae_single_image_memory/README.md#two-seed-testing-model) | 5,348 | 87.70% | 87.50% |
+| 3 | Baseline with λ = 1 | 5,332 | 88.70% | 88.30% |
 
 The [paired comparison](https://github.com/GuYijun01/hopfield-layers/blob/mnist-paired-seeds/tests/vae_single_image_memory/compare_two_three_seeds.ipynb)
 used the same 5,000 training images and 1,000 validation cues. Two seeds
-reduce the training cues per update from 15,000 to 10,000. Three seeds
-correctly classified 16 more validation images at the selected checkpoints.
+reduce the training cues per update from 15,000 to 10,000. The original
+λ = 1 two-seed checkpoint remains available at step 5,061 (87.10% validation).
 
 **Retire the five-seed model from future runs.** Its best validation
 accuracy was 89.20%, a gain of only 0.50 percentage points over three

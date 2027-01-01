@@ -19,7 +19,8 @@ def plot_training(report_path, output_path=None, stage=10):
     data = matches[0]
     history = data["history"]
     steps = [row["step"] for row in history]
-    panels = [("total_loss", "Total objective: CE + normalized parameter MSE"),
+    coefficient = report.get("mse_coefficient", 1.0)
+    panels = [("total_loss", f"CE + {coefficient:g} × normalized parameter MSE"),
               ("association_loss", "Association cross entropy"),
               ("normalized_parameter_mse", "Normalized parameter MSE"),
               ("cue_accuracy", "Correct-memory retrieval accuracy")]

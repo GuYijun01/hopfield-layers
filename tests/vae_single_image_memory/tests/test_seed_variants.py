@@ -1,4 +1,5 @@
 import copy
+import json
 import tempfile
 import unittest
 from argparse import Namespace
@@ -58,7 +59,7 @@ class SeedVariantTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare_seed_variants(base, expanded, {}, None, torch.arange(3), 0.001, "cpu", 4, lambda value: None)
 
-    def test_multi_seed_inherits_training_setup_and_heldout_features_never_change_weights(self):
+    def _initial_run(self, directory, variants, save_best=False):
         data = TensorDataset(torch.rand(200, 784), torch.arange(10).repeat_interleave(20))
         data.targets = data.tensors[1]
         model = make_retriever(16, 8, 4, projection_mode="separate")
@@ -79,20 +80,61 @@ class SeedVariantTests(unittest.TestCase):
             generator = torch.Generator().manual_seed(int(seeds[0]))
             return torch.randn(len(sources), len(coordinates), generator=generator)
 
+        source = Path(directory) / "source.pt"
+        torch.save(source_checkpoint, source)
+        args = Namespace(source=str(source), output_prefix=str(Path(directory) / "multi"), backup_prefix=None,
+                         images_per_digit=3, validation_per_digit=1, hopfield_steps=None,
+                         hopfield_lr=None, projection_mode=None, seed_variants=variants, mse_coefficient=None,
+                         lr_drop_after=None, hopfield_lr_final=None, log_every=5, threads=1, device="cpu")
+        args.save_best_validation = save_best
+        original_source = source.read_bytes()
+        with patch("tests.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
+             patch("tests.vae_single_image_memory.train_balanced.cache_features", side_effect=base_features), \
+             patch("tests.vae_single_image_memory.seed_variants.features_for_sources", side_effect=extra_features):
+            report = run(args)
+        self.assertEqual(source.read_bytes(), original_source)
+        return args, data, report
+
+    def test_two_seed_default_and_explicit_original_loss(self):
         with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "source.pt"
-            torch.save(source_checkpoint, source)
-            original_source = source.read_bytes()
-            prefix = str(Path(directory) / "multi")
-            args = Namespace(source=str(source), output_prefix=prefix, backup_prefix=None,
-                             images_per_digit=3, validation_per_digit=1, hopfield_steps=None,
-                             hopfield_lr=None, projection_mode=None, seed_variants=3,
-                             lr_drop_after=None, hopfield_lr_final=None, log_every=5, threads=1, device="cpu")
-            with patch("tests.vae_single_image_memory.train_balanced.load_mnist", return_value=data), \
-                 patch("tests.vae_single_image_memory.train_balanced.cache_features", side_effect=base_features), \
-                 patch("tests.vae_single_image_memory.seed_variants.features_for_sources", side_effect=extra_features):
-                report = run(args)
+            args, data, default = self._initial_run(directory, 2, save_best=True)
+            prefix = args.output_prefix
+            args.output_prefix = prefix + "_original"
+            args.cue_cache, args.seed_cache = prefix + "_cue_cache.pt", prefix + "_seed_cache.pt"
+            args.mse_coefficient = 1.0
+            with patch("tests.vae_single_image_memory.train_balanced.load_mnist", return_value=data):
+                original = run(args)
+
+            for name, coefficient in ((prefix, 0.01), (args.output_prefix, 1.0)):
+                report = json.loads(Path(name + "_training.json").read_text())
+                self.assertEqual(report["mse_coefficient"], coefficient)
+                self.assertEqual(report["config"]["mse_coefficient"], coefficient)
+                self.assertEqual(report["training_config"]["mse_coefficient"], coefficient)
+                for suffix in (BEST_SUFFIX, "_checkpoint.pt"):
+                    state = torch.load(name + suffix, weights_only=True)
+                    self.assertEqual(state["mse_coefficient"], coefficient)
+                    self.assertEqual(state["config"]["mse_coefficient"], coefficient)
+                metrics = list(report["frozen_original"].values())
+                for stage in report["stages"]:
+                    for row in stage["history"]:
+                        metrics.extend(row[split] for split in ("train", "validation", "heldout_seed"))
+                for item in metrics:
+                    expected = item["association_loss"] + coefficient * item["normalized_parameter_mse"]
+                    self.assertAlmostEqual(item["total_loss"], expected, places=6)
+            # Scaling the penalty must preserve raw metrics for a fixed model and change the updates.
+            for split, row in default["frozen_original"].items():
+                for key in ("association_loss", "normalized_parameter_mse", "cue_accuracy"):
+                    self.assertEqual(row[key], original["frozen_original"][split][key])
+            self.assertNotEqual(default["stages"][-1]["history"][-1]["train"]["association_loss"],
+                                original["stages"][-1]["history"][-1]["train"]["association_loss"])
+
+    def test_multi_seed_inherits_training_setup_and_heldout_features_never_change_weights(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args, data, report = self._initial_run(directory, 3)
+            prefix = args.output_prefix
             trained = torch.load(prefix + "_checkpoint.pt", weights_only=True)
+            self.assertEqual(report["mse_coefficient"], 1.0)
+            self.assertEqual(trained["config"]["mse_coefficient"], 1.0)
             self.assertNotIn("best_validation", report)
             self.assertFalse(Path(prefix + BEST_SUFFIX).exists())
             base = torch.load(prefix + "_cue_cache.pt", weights_only=True)
@@ -107,7 +149,6 @@ class SeedVariantTests(unittest.TestCase):
             self.assertEqual(trained["cue_features"].shape, (90, 8))
             self.assertEqual(trained["cue_source_indices"].unique().numel(), 30)
             self.assertEqual(trained["heldout_seed_offset"], 3 * SEED_STRIDE)
-            self.assertEqual(source.read_bytes(), original_source)
             for stage in report["stages"]:
                 self.assertTrue(all("heldout_seed" in row for row in stage["history"]))
             assembled = assemble_cue_banks(base, seed_cache)

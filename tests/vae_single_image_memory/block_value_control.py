@@ -7,7 +7,7 @@ import torch
 
 from .evaluate import validate_checkpoint
 from .seed_variants import assemble_cue_banks
-from .train_balanced import CompactObjective, backup, output_file, save_torch
+from .train_balanced import CompactObjective, backup, output_file, save_torch, saved_coefficient
 from tests.vae_parameter_memory.hopfield import (
     checkpoint_projection_mode, make_retriever, retriever_from_checkpoint,
 )
@@ -65,7 +65,8 @@ def run(args):
     attached["value_control_source"] = str(source)
     memories = checkpoint["memories"].to(args.device)
     initial = initial_vector(checkpoint["initial_vae"]).to(args.device)
-    report = {"source_checkpoint": str(source), "optimizer_updates": 0,
+    coefficient = saved_coefficient(checkpoint)
+    report = {"source_checkpoint": str(source), "optimizer_updates": 0, "mse_coefficient": coefficient,
               "value_projection": "block_diagonal", "value_block_size": args.value_block_size,
               "roundtrip": model.value_projection.diagnostics(memories), "comparisons": {},
               "interpretation": "Exact reverse preserves the weighted memory mixture. Wq/Wk are copied "
@@ -75,8 +76,8 @@ def run(args):
     with torch.no_grad():
         for split, bank in banks.items():
             features, targets = bank["features"].to(args.device), bank["targets"].to(args.device)
-            reference = CompactObjective(original, features, targets, memories, initial)
-            projected = CompactObjective(model, features, targets, memories, initial)
+            reference = CompactObjective(original, features, targets, memories, initial, coefficient=coefficient)
+            projected = CompactObjective(model, features, targets, memories, initial, coefficient=coefficient)
             before, after = reference.metrics(), projected.metrics()
             old_weights, new_weights = reference.associations(), projected.associations()
             report["comparisons"][split] = {"source": before, "block_values": after,

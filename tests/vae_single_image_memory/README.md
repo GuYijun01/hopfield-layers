@@ -1,5 +1,12 @@
 # Experiment 2: five-update cues and single-image test adaptation
 
+## Two-seed testing model
+
+With `--seed-variants 2`, the default loss is **CE + 0.01 × normalized parameter MSE**.
+The [selected checkpoint](compare_loss_coefficients.ipynb) at step **5,348** reached
+**87.70% validation** and **88.44% held-out cue accuracy**. Keep both λ = 1 checkpoints.
+The three-seed baseline stays at λ = 1.
+
 ## Cosine reference run
 
 Cell 10 of `MNIST-Class IL (1).ipynb` completed the **16,384-coordinate**

@@ -67,6 +67,28 @@ class StageRecoveryTests(unittest.TestCase):
             trainer.export_completed_run(local, drive)
         self.assertEqual(Path(f"{drive}_checkpoint.pt").read_bytes(), b"other run")
 
+    def test_two_seed_resume_and_legacy_checkpoint_protection(self):
+        prefix = self.root / "previous"
+        report = Path(f"{prefix}_training.json")
+        report.write_text(json.dumps({"training_config": {"seed_variants": 2}}))
+        self.assertEqual(trainer.training_coefficient(2, resume_prefix=prefix), 1.)
+        with self.assertRaisesRegex(ValueError, "original MSE coefficient"):
+            trainer.training_coefficient(2, .01, resume_prefix=prefix)
+        with self.assertRaises(FileExistsError):
+            trainer.protect_checkpoints([prefix], .01)
+        report.write_text(json.dumps({"training_config": {"mse_coefficient": .01}}))
+        self.assertEqual(trainer.training_coefficient(2, resume_prefix=prefix), .01)
+
+        # A legacy backup may contain just one checkpoint and no training JSON.
+        for suffix in (trainer.BEST_SUFFIX, "_checkpoint.pt"):
+            backup = self.root / suffix[1:5]
+            path = Path(f"{backup}{suffix}")
+            torch.save({"config": {"seed_variants": 2}, "weights": torch.randn(2)}, path)
+            original = path.read_bytes()
+            with self.assertRaises(FileExistsError):
+                trainer.protect_checkpoints([self.root / "new", backup], .01)
+            self.assertEqual(original, path.read_bytes())
+
     def test_stage_five_resume_reproduces_uninterrupted_history_and_both_projections(self):
         data = TensorDataset(torch.rand(200, 784), torch.arange(10).repeat_interleave(20))
         data.targets = data.tensors[1]

@@ -1,11 +1,10 @@
 """Paired two-seed experiments on the coefficient of normalized parameter MSE.
 
 Use compare_loss_coefficients.ipynb for Drive input, checkpoint export and plots.
-The original balanced trainer and ModernHopfield layer stay unchanged.
+The historical λ = 1 reference stays fixed when the two-seed default changes.
 """
 import hashlib
 import json
-import math
 from pathlib import Path
 
 import torch
@@ -15,7 +14,7 @@ from .balanced_cues import PROFILE
 from .evaluate import validate_checkpoint
 from .seed_variants import assemble_cue_banks, SEED_STRIDE
 from .train_balanced import (BEST_SUFFIX, CompactObjective, learning_rate_schedule,
-                             set_learning_rate)
+                             saved_coefficient, set_learning_rate)
 from tests.vae_parameter_memory.hopfield import make_retriever, retriever_from_checkpoint
 from tests.vae_parameter_memory.vae import VAE, initial_vector
 
@@ -25,19 +24,10 @@ CACHE_PREFIX = "balanced80_qk_seeds3_beta15_f16384"
 
 
 class LossObjective(CompactObjective):
-    """Keep the two raw diagnostics. Only change the scalar used for backpropagation."""
+    """Ablation trials always specify the coefficient, independent of training defaults."""
 
     def __init__(self, *args, coefficient, **kwargs):
-        if not math.isfinite(coefficient) or coefficient < 0:
-            raise ValueError("The MSE coefficient must be finite and nonnegative")
-        super().__init__(*args, **kwargs)
-        self.coefficient = coefficient
-
-    def __call__(self, *, apply_dropout=True):
-        _, ce, nmse, accuracy = super().__call__(apply_dropout=apply_dropout)
-        # At zero the optimized scalar has no path through the MSE computation.
-        loss = ce if self.coefficient == 0 else ce + self.coefficient * nmse
-        return loss, ce, nmse, accuracy
+        super().__init__(*args, coefficient=coefficient, **kwargs)
 
 
 def fresh_model(checkpoint):
@@ -154,7 +144,9 @@ def load_reference(folder, study_id=""):
     return ck, report, banks
 
 
-def objective(model, checkpoint, bank, device, *, coefficient=1.0):
+def objective(model, checkpoint, bank, device, *, coefficient=None):
+    if coefficient is None:
+        coefficient = saved_coefficient(checkpoint)
     return LossObjective(model, bank["features"].to(device), bank["targets"].to(device),
                          checkpoint["memories"].to(device), initial_vector(checkpoint["initial_vae"]).to(device),
                          coefficient=coefficient)

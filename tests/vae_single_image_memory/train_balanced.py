@@ -28,6 +28,7 @@ from tests.vae_parameter_memory.vae import VAE, initial_vector
 
 
 BEST_SUFFIX = "_best_validation_checkpoint.pt"
+TWO_SEED_MSE_COEFFICIENT = 0.01
 
 
 def output_file(prefix, suffix):
@@ -81,6 +82,48 @@ def export_completed_run(local_prefix, saved_prefix):
         print(f"Saved {dst}", flush=True)
 
 
+def saved_coefficient(record):
+    """Read a checkpoint or training report, including records predating λ metadata."""
+    config = record.get("training_config", record.get("config", {}))
+    coefficient = record.get("mse_coefficient", config.get("mse_coefficient", 1.0))
+    if config.get("mse_coefficient", coefficient) != coefficient:
+        raise ValueError("Inconsistent saved MSE coefficients")
+    return coefficient
+
+
+def training_coefficient(seed_variants, requested=None, resume_prefix=None):
+    """New two-seed runs use the selected loss. Pre-coefficient runs used λ = 1."""
+    if resume_prefix:
+        previous = json.loads(output_file(resume_prefix, "_training.json").read_text())
+        saved = saved_coefficient(previous)
+        if requested is not None and requested != saved:
+            raise ValueError("Resume must keep the original MSE coefficient")
+        requested = saved
+    if requested is None:
+        return TWO_SEED_MSE_COEFFICIENT if seed_variants == 2 else 1.0
+    if not math.isfinite(requested) or requested < 0:
+        raise ValueError("The MSE coefficient must be finite and nonnegative")
+    return requested
+
+
+def protect_checkpoints(prefixes, coefficient):
+    """Guard both local and backup prefixes before any cache or checkpoint writes."""
+    for prefix in prefixes:
+        report = output_file(prefix, "_training.json")
+        if report.is_file():
+            prior = json.loads(report.read_text())
+            saved = saved_coefficient(prior)
+            if saved != coefficient:
+                raise FileExistsError(f"Choose a fresh output prefix to preserve the λ={saved:g} run at {prefix}")
+        for suffix in ("_checkpoint.pt", BEST_SUFFIX):
+            path = output_file(prefix, suffix)
+            if path.is_file():
+                ck = torch.load(path, map_location="meta", weights_only=True, mmap=True)
+                saved = saved_coefficient(ck)
+                if saved != coefficient:
+                    raise FileExistsError(f"Choose a fresh output prefix to preserve {path}")
+
+
 def restore_completed_stage(prefix, expected, train_bank, hopfield, report):
     """Restore a complete pre-selection stage. Each new stage creates a fresh Adam."""
     state = torch.load(output_file(prefix, "_checkpoint.pt"), map_location="cpu", weights_only=True)
@@ -93,7 +136,11 @@ def restore_completed_stage(prefix, expected, train_bank, hopfield, report):
             or any(stage["digits_seen"] != digit or stage["steps"] != steps
                    or stage["history"][-1]["step"] != steps for digit, stage in enumerate(stages, 1))):
         raise ValueError("Resume needs a matching checkpoint and report from a completed stage 1–9")
-    if (state["config"] != expected["config"] or previous["lr_schedule"] != report["lr_schedule"]
+    # A legacy snapshot can only continue with its original unit coefficient.
+    state["config"].setdefault("mse_coefficient", 1.0)
+    previous["training_config"].setdefault("mse_coefficient", 1.0)
+    if (saved_coefficient(state) != expected["mse_coefficient"]
+            or state["config"] != expected["config"] or previous["lr_schedule"] != report["lr_schedule"]
             or previous["training_config"] != report["training_config"]
             or previous["config"]["device"] != report["config"]["device"]):
         raise ValueError("Resume must use the same training configuration, schedule and device")
@@ -154,7 +201,10 @@ class CompactObjective:
     use memory deltas in place of M. Dropout requires absolute memories.
     The Gram matrices use float64 to limit cancellation near exact recall.
     """
-    def __init__(self, hopfield, features, targets, memories, initial):
+    def __init__(self, hopfield, features, targets, memories, initial, *, coefficient=1.0):
+        if not math.isfinite(coefficient) or coefficient < 0:
+            raise ValueError("The MSE coefficient must be finite and nonnegative")
+        self.coefficient = coefficient
         self.hopfield, self.targets = hopfield, targets
         deltas = memories - initial
         keys = deltas.index_select(-1, hopfield.feature_indices)
@@ -198,7 +248,8 @@ class CompactObjective:
             per_cue += self.target_norms[self.targets]
             parameter = per_cue.mean().clamp_min(0) / self.variance
         accuracy = (weights.argmax(-1) == self.targets).float().mean()
-        return association + parameter, association, parameter, accuracy
+        total = association if self.coefficient == 0 else association + self.coefficient * parameter
+        return total, association, parameter, accuracy
 
     @torch.no_grad()
     def metrics(self):
@@ -245,6 +296,10 @@ def run(args):
     seed = config["seed"]
     seed_variants = getattr(args, "seed_variants", 1)
     multi_seed = seed_variants > 1
+    coefficient = training_coefficient(seed_variants, getattr(args, "mse_coefficient", None), resume_prefix)
+    protect_checkpoints(prefixes, coefficient)
+    config["mse_coefficient"] = coefficient
+    print(f"Hopfield loss = association CE + {coefficient:g} × normalized parameter MSE", flush=True)
     reference_base_path, reference_seed_path = (getattr(args, name, None) for name in (
         "reference_cue_cache", "reference_seed_cache"))
     if bool(reference_base_path) != bool(reference_seed_path):
@@ -388,13 +443,16 @@ def run(args):
                    for field in ("sources", "seeds", "targets")):
                 raise ValueError(f"Regenerated {split} cues do not match reference images, seeds and labels")
     source_retriever = retriever_from_checkpoint(source_checkpoint, args.device).eval()
-    frozen = {split: CompactObjective(source_retriever, bank["features"].to(args.device),
-                                      bank["targets"].to(args.device), memories, initial).metrics()
-              for split, bank in source_banks.items()}
+
+    def frozen_metrics(bank):
+        return CompactObjective(source_retriever, bank["features"].to(args.device),
+                                bank["targets"].to(args.device), memories, initial,
+                                coefficient=coefficient).metrics()
+
+    frozen = {split: frozen_metrics(bank) for split, bank in source_banks.items()}
     if multi_seed:
         original = assemble_cue_banks(reference_cache if reference_cache is not None else cache)["train"]
-        frozen["cached_training"] = CompactObjective(source_retriever, original["features"].to(args.device),
-                                                      original["targets"].to(args.device), memories, initial).metrics()
+        frozen["cached_training"] = frozen_metrics(original)
         del original
     del source_retriever, source_banks, cache, expanded
     train_features = banks["train"]["features"].to(args.device)
@@ -406,7 +464,8 @@ def run(args):
         heldout_targets = banks["heldout_seed"]["targets"].to(args.device)
     comparing_widths = reference_banks is not None
     del reference_banks, reference_cache
-    report = {"source_checkpoint": str(source), "config": vars(args), "training_config": config,
+    report = {"source_checkpoint": str(source), "config": dict(vars(args), mse_coefficient=coefficient),
+              "training_config": config, "mse_coefficient": coefficient,
               "lr_schedule": schedule,
               "projection_mode": projection_mode,
               "value_projection": value_mode, "value_block_size": value_size, "value_seed": value_seed,
@@ -425,7 +484,7 @@ def run(args):
               "protocol": "Five independent 16-view draws from fresh permutations of one image's 80-view pool. "
                           "Views may recur across updates. Distinct source images from the original 90/10 split. "
                           "Validation images previously selected the experts and supply no gradients. "
-                          "Full-batch CE plus normalized full-parameter MSE. No test data.", "stages": []}
+                          f"Full-batch CE + {coefficient:g} × normalized full-parameter MSE. No test data.", "stages": []}
     if save_best:
         report["protocol"] += (" Select the highest validation cue accuracy after an update in the "
                                "ten-digit stage only. Keep the earliest tie and save final weights separately.")
@@ -458,7 +517,7 @@ def run(args):
                            "projection_mode": projection_mode,
                            "value_projection": value_mode, "value_block_size": value_size, "value_seed": value_seed,
                            "hopfield_lr_final": final_lr, "lr_drop_after": drop_after, "seed_variants": seed_variants},
-                "seed_variants": seed_variants,
+                "seed_variants": seed_variants, "mse_coefficient": coefficient,
                 "heldout_seed_offset": seed_variants * SEED_STRIDE if multi_seed else None,
                 "lr_schedule": schedule, "parameter_count": source_checkpoint["parameter_count"],
                 "initial_vae": source_checkpoint["initial_vae"], "memories": source_checkpoint["memories"],
@@ -474,12 +533,17 @@ def run(args):
               flush=True)
     for digit in range(completed, 10):
         select_best = save_best and digit + 1 == len(memories)
+
+        def stage_objective(features, labels, mask):
+            return CompactObjective(hopfield, features[mask], labels[mask], memories[:digit + 1],
+                                    initial, coefficient=coefficient)
+
         train_mask, val_mask = targets <= digit, val_targets <= digit
-        train_objective = CompactObjective(hopfield, train_features[train_mask], targets[train_mask], memories[:digit + 1], initial)
-        val_objective = CompactObjective(hopfield, val_features[val_mask], val_targets[val_mask], memories[:digit + 1], initial)
+        train_objective = stage_objective(train_features, targets, train_mask)
+        val_objective = stage_objective(val_features, val_targets, val_mask)
         if multi_seed:
             heldout_mask = heldout_targets <= digit
-            heldout_objective = CompactObjective(hopfield, heldout_features[heldout_mask], heldout_targets[heldout_mask], memories[:digit + 1], initial)
+            heldout_objective = stage_objective(heldout_features, heldout_targets, heldout_mask)
         history = []
 
         def record(step):
@@ -573,6 +637,9 @@ def parse_args():
     parser.add_argument("--value-projection", choices=("identity", "block_diagonal"),
                         help="Optional invertible block Wv with exact reversal; multi-seed default inherits source")
     parser.add_argument("--value-block-size", type=int, help="Default 16; blocks are unit-lower-triangular and bounded")
+    parser.add_argument("--mse-coefficient", type=float,
+                        help="Weight of normalized parameter MSE. Defaults to 0.01 for two cue seeds, "
+                             "1 otherwise. Resuming preserves the saved coefficient.")
     parser.add_argument("--seed-variants", type=int, default=1,
                         help="Training seed realizations per image; >1 also adds one held-out seed role")
     parser.add_argument("--seed-cache", help="Reuse or resume an existing expanded seed cache under a new prefix")
