@@ -7,8 +7,12 @@ The [selected checkpoint](compare_loss_coefficients.ipynb) at step **5,348** rea
 **87.70% validation** and **88.44% held-out cue accuracy**. Keep both λ = 1 checkpoints.
 The three-seed baseline stays at λ = 1.
 
-[Compare cue widths in Colab](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/compare_cue_widths.ipynb)
-to test 22,521 (15%) and 30,028 (20%) coordinates against the saved 16,384 (10.91%) model at λ = 0.01.
+**Keep 16,384 coordinates (10.91%) for two-seed testing at λ = 0.01.**
+In the [cue-width comparison](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/compare_cue_widths.ipynb),
+validation accuracy reached 88.40% at 15% and 86.50% at 20%. The 15% model classified
+seven more of the 1,000 validation images correctly, but held-out seed accuracy fell to 87.98%.
+Only one projection initialization (seed 42) was tested, so the gain remains unconfirmed.
+**22,521 coordinates (15%) are a candidate for a future three-seed test.**
 
 ## Cosine reference run
 
