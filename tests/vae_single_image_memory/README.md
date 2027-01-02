@@ -7,6 +7,9 @@ The [selected checkpoint](compare_loss_coefficients.ipynb) at step **5,348** rea
 **87.70% validation** and **88.44% held-out cue accuracy**. Keep both λ = 1 checkpoints.
 The three-seed baseline stays at λ = 1.
 
+[Compare cue widths in Colab](https://colab.research.google.com/github/GuYijun01/hopfield-layers/blob/heterogeneous-memory/tests/vae_single_image_memory/compare_cue_widths.ipynb)
+to test 22,521 (15%) and 30,028 (20%) coordinates against the saved 16,384 (10.91%) model at λ = 0.01.
+
 ## Cosine reference run
 
 Cell 10 of `MNIST-Class IL (1).ipynb` completed the **16,384-coordinate**
